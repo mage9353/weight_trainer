@@ -37,7 +37,7 @@ jobs:
         run: |
           if [ -n "$SIGNING_KEYSTORE_BASE64" ]; then
             mkdir -p keystore
-            echo "$SIGNING_KEYSTORE_BASE64" | base64 -d > keystore/release.jks
+            printf '%s' "$SIGNING_KEYSTORE_BASE64" | grep -v '^-----' | tr -d '\r\n ' | base64 -d > keystore/release.jks
             echo "path=keystore/release.jks" >> "$GITHUB_OUTPUT"
           else
             echo "path=" >> "$GITHUB_OUTPUT"
