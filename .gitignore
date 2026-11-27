@@ -1,0 +1,30 @@
+# PT Videos & personal data (NEVER commit to GitHub)
+PT 영상/
+*.mp4
+*.mov
+*.mkv
+*.avi
+*.csv
+*.xlsx
+
+# Android / Gradle
+*.iml
+.gradle/
+/local.properties
+/.idea/
+.DS_Store
+/build/
+/app/build/
+/captures/
+.externalNativeBuild/
+.cxx/
+*.apk
+*.aab
+*.ap_
+*.dex
+
+# Keystores & secrets
+keystore/
+*.jks
+*.keystore
+*.p12

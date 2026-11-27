@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Dumbbell plates & bar -->
+    <path
+        android:fillColor="#FF0033"
+        android:pathData="M24,42h8v24h-8zM34,36h7v36h-7zM67,36h7v36h-7zM76,42h8v24h-8z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M41,50h26v8h-26z" />
+    <!-- Play triangle badge -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M49,44 L63,54 L49,64 Z" />
+</vector>
