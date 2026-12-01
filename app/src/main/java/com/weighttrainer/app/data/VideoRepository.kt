@@ -1,8 +1,16 @@
 package com.weighttrainer.app.data
 
 import android.content.Context
+import android.media.MediaScannerConnection
 import android.os.Environment
 import java.io.File
+
+data class DirectoryEntry(
+    val file: File,
+    val subFolderCount: Int,
+    val directVideoCount: Int,
+    val hasCsv: Boolean
+)
 
 object NaturalOrderComparator : Comparator<String> {
     private val chunkRegex = Regex("(\\d+|\\D+)")
@@ -29,11 +37,29 @@ object NaturalOrderComparator : Comparator<String> {
 
 class VideoRepository(context: Context) {
 
-    private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    private val appContext = context.applicationContext
+    private val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    fun getStorageRootDir(): File = Environment.getExternalStorageDirectory()
+
+    fun getDcimDir(): File =
+        Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DCIM)
 
     fun getDefaultRootDir(): File {
-        val dcim = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DCIM)
-        return File(dcim, DEFAULT_SUBFOLDER)
+        val dcim = getDcimDir()
+        val candidates = listOf(
+            File(dcim, "PT 영상 분석"),
+            File(dcim, "PT 영상분류"),
+            File(dcim, "PT 영상")
+        )
+        candidates.firstOrNull { it.exists() && it.isDirectory }?.let { return it }
+
+        // Auto-detect any DCIM subfolder containing a sorted_report CSV
+        val detected = dcim.listFiles()
+            ?.firstOrNull { dir ->
+                dir.isDirectory && !dir.name.startsWith(".") && findCsvFile(dir) != null
+            }
+        return detected ?: candidates.first()
     }
 
     fun getRootDir(): File {
@@ -50,12 +76,35 @@ class VideoRepository(context: Context) {
         }
     }
 
+    fun inspectDirectory(dir: File): DirectoryEntry {
+        val children = dir.listFiles().orEmpty()
+        val subDirs = children.count { it.isDirectory && !it.name.startsWith(".") }
+        val videos = children.count { isVideoFile(it) }
+        val hasCsv = children.any { it.isFile && it.extension.equals("csv", ignoreCase = true) }
+        return DirectoryEntry(
+            file = dir,
+            subFolderCount = subDirs,
+            directVideoCount = videos,
+            hasCsv = hasCsv
+        )
+    }
+
+    fun listChildDirectories(dir: File): List<DirectoryEntry> {
+        if (!dir.exists() || !dir.isDirectory) return emptyList()
+        return dir.listFiles()
+            ?.filter { it.isDirectory && !it.name.startsWith(".") }
+            ?.sortedWith(compareBy(NaturalOrderComparator) { it.name })
+            ?.map { inspectDirectory(it) }
+            .orEmpty()
+    }
+
     fun findCsvFile(rootDir: File): File? {
         if (!rootDir.exists() || !rootDir.isDirectory) return null
         val preferred = File(rootDir, PREFERRED_CSV_NAME)
         if (preferred.exists() && preferred.isFile) return preferred
 
-        val files = rootDir.listFiles()?.filter { it.isFile && it.extension.equals("csv", ignoreCase = true) }
+        val files = rootDir.listFiles()
+            ?.filter { it.isFile && it.extension.equals("csv", ignoreCase = true) }
             .orEmpty()
         if (files.isEmpty()) return null
 
@@ -113,7 +162,6 @@ class VideoRepository(context: Context) {
             )
         }
 
-        // Also surface videos directly inside rootDir if any exist
         val rootVideos = rootDir.listFiles()
             ?.filter { isVideoFile(it) }
             ?.sortedWith(compareBy(NaturalOrderComparator) { it.name })
@@ -144,6 +192,53 @@ class VideoRepository(context: Context) {
         )
     }
 
+    fun updateVideoInfo(
+        video: VideoItem,
+        targetMuscles: String,
+        method: String,
+        postureCorrections: String
+    ) {
+        val rootDir = getRootDir()
+        val csvFile = findCsvFile(rootDir) ?: File(rootDir, PREFERRED_CSV_NAME)
+        CsvParser.updateExerciseInfo(
+            csvFile = csvFile,
+            folderName = video.categoryName,
+            fileName = video.file.name,
+            targetMuscles = targetMuscles,
+            method = method,
+            postureCorrections = postureCorrections
+        )
+    }
+
+    fun deleteVideoAndCsvRow(video: VideoItem): Boolean {
+        val fileDeleted = if (video.file.exists()) {
+            video.file.delete()
+        } else {
+            true
+        }
+        if (!fileDeleted && video.file.exists()) {
+            throw IllegalStateException("영상 파일을 삭제할 수 없습니다: ${video.file.name}")
+        }
+
+        VideoThumbnailCache.evict(video.file)
+        runCatching {
+            MediaScannerConnection.scanFile(
+                appContext,
+                arrayOf(video.file.absolutePath),
+                null,
+                null
+            )
+        }
+
+        val rootDir = getRootDir()
+        val csvFile = findCsvFile(rootDir)
+        return if (csvFile != null) {
+            CsvParser.deleteExerciseRow(csvFile, video.categoryName, video.file.name)
+        } else {
+            false
+        }
+    }
+
     private fun isVideoFile(file: File): Boolean {
         if (!file.isFile || file.name.startsWith(".")) return false
         return file.extension.lowercase() in VIDEO_EXTENSIONS
@@ -152,7 +247,6 @@ class VideoRepository(context: Context) {
     companion object {
         private const val PREFS_NAME = "weight_trainer_prefs"
         private const val KEY_ROOT_PATH = "custom_root_path"
-        const val DEFAULT_SUBFOLDER = "PT 영상분류"
         const val PREFERRED_CSV_NAME = "sorted_report_20261127_174408.csv"
         private val VIDEO_EXTENSIONS = setOf("mp4", "mkv", "mov", "webm", "3gp", "m4v", "avi")
     }

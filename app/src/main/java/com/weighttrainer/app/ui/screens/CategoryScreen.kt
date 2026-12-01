@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -27,11 +28,12 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.FitnessCenter
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderOff
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.PlayCircleOutline
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.WarningAmber
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -39,17 +41,19 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -57,34 +61,61 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.weighttrainer.app.data.BodyPartCategory
+import com.weighttrainer.app.data.DirectoryEntry
 import com.weighttrainer.app.data.LibrarySnapshot
 import com.weighttrainer.app.ui.theme.AccentAmber
 import com.weighttrainer.app.ui.theme.AccentCyan
 import com.weighttrainer.app.ui.theme.AccentGreen
 import com.weighttrainer.app.ui.theme.SurfaceCard
-import com.weighttrainer.app.ui.theme.SurfaceCardElevated
 import com.weighttrainer.app.ui.theme.SurfaceDark
 import com.weighttrainer.app.ui.theme.TextPrimary
 import com.weighttrainer.app.ui.theme.TextSecondary
 import com.weighttrainer.app.ui.theme.YouTubeRed
+import java.io.File
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CategoryScreen(
     snapshot: LibrarySnapshot?,
     isLoading: Boolean,
-    defaultRootPath: String,
-    currentRootPath: String,
+    currentRootDir: File,
+    storageRootDir: File,
+    dcimDir: File,
+    initialScroll: Pair<Int, Int>,
+    onSaveScroll: (Int, Int) -> Unit,
+    onListChildDirs: (File) -> List<DirectoryEntry>,
+    onInspectDir: (File) -> DirectoryEntry,
     onSelectCategory: (BodyPartCategory) -> Unit,
     onRefresh: () -> Unit,
-    onUpdateRootPath: (String?) -> Unit
+    onSelectRootFolder: (File) -> Unit
 ) {
-    var showPathDialog by remember { mutableStateOf(false) }
+    var showFolderBrowser by remember { mutableStateOf(false) }
     val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+
+    val maxIdx = ((snapshot?.categories?.size ?: 1) - 1).coerceAtLeast(0)
+    val gridState = rememberLazyGridState(
+        initialFirstVisibleItemIndex = initialScroll.first.coerceIn(0, maxIdx),
+        initialFirstVisibleItemScrollOffset = initialScroll.second.coerceAtLeast(0)
+    )
+
+    LaunchedEffect(gridState) {
+        snapshotFlow {
+            gridState.firstVisibleItemIndex to gridState.firstVisibleItemScrollOffset
+        }.collect { (idx, offset) ->
+            onSaveScroll(idx, offset)
+        }
+    }
+
+    DisposableEffect(gridState) {
+        onDispose {
+            onSaveScroll(gridState.firstVisibleItemIndex, gridState.firstVisibleItemScrollOffset)
+        }
+    }
 
     Scaffold(
         containerColor = SurfaceDark,
@@ -126,10 +157,10 @@ fun CategoryScreen(
                             tint = TextPrimary
                         )
                     }
-                    IconButton(onClick = { showPathDialog = true }) {
+                    IconButton(onClick = { showFolderBrowser = true }) {
                         Icon(
-                            imageVector = Icons.Rounded.Settings,
-                            contentDescription = "폴더 경로 설정",
+                            imageVector = Icons.Rounded.FolderOpen,
+                            contentDescription = "폴더 탐색 및 변경",
                             tint = TextPrimary
                         )
                     }
@@ -143,7 +174,10 @@ fun CategoryScreen(
                 .padding(innerPadding)
         ) {
             if (snapshot != null) {
-                StatusBanner(snapshot = snapshot)
+                StatusBanner(
+                    snapshot = snapshot,
+                    onClickFolder = { showFolderBrowser = true }
+                )
             }
 
             when {
@@ -159,7 +193,8 @@ fun CategoryScreen(
                 snapshot == null || !snapshot.rootExists -> {
                     EmptyStateView(
                         title = "PT 영상 폴더를 찾을 수 없습니다",
-                        description = "경로: ${snapshot?.rootDir?.absolutePath ?: currentRootPath}\n\n갤럭시 내장 저장소의 DCIM/PT 영상분류 폴더가 있는지 확인하거나 우측 상단 설정에서 경로를 지정해 주세요.",
+                        description = "현재 경로: ${snapshot?.rootDir?.absolutePath ?: currentRootDir.absolutePath}\n\n아래 버튼으로 폰 안의 PT 영상 폴더를 직접 탐색해 지정해 주세요.",
+                        onBrowseFolder = { showFolderBrowser = true },
                         onRetry = onRefresh
                     )
                 }
@@ -167,13 +202,15 @@ fun CategoryScreen(
                 snapshot.categories.isEmpty() -> {
                     EmptyStateView(
                         title = "재생할 영상이 없습니다",
-                        description = "폴더(${snapshot.rootDir.name}) 안에 부위별 하위 폴더와 .mp4 영상 파일이 있는지 확인해 주세요.",
+                        description = "선택된 폴더(${snapshot.rootDir.name}) 안에 영상 파일이 없습니다.\n다른 폴더를 선택하거나 새로고침해 주세요.",
+                        onBrowseFolder = { showFolderBrowser = true },
                         onRetry = onRefresh
                     )
                 }
 
                 else -> {
                     LazyVerticalGrid(
+                        state = gridState,
                         columns = GridCells.Fixed(if (isLandscape) 3 else 2),
                         contentPadding = PaddingValues(16.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -192,21 +229,27 @@ fun CategoryScreen(
         }
     }
 
-    if (showPathDialog) {
-        FolderPathDialog(
-            currentPath = currentRootPath,
-            defaultPath = defaultRootPath,
-            onDismiss = { showPathDialog = false },
-            onSave = { path ->
-                showPathDialog = false
-                onUpdateRootPath(path)
+    if (showFolderBrowser) {
+        FolderBrowserDialog(
+            initialDir = currentRootDir,
+            storageRootDir = storageRootDir,
+            dcimDir = dcimDir,
+            onListChildren = onListChildDirs,
+            onInspectDir = onInspectDir,
+            onDismiss = { showFolderBrowser = false },
+            onSelectFolder = { selected ->
+                showFolderBrowser = false
+                onSelectRootFolder(selected)
             }
         )
     }
 }
 
 @Composable
-private fun StatusBanner(snapshot: LibrarySnapshot) {
+private fun StatusBanner(
+    snapshot: LibrarySnapshot,
+    onClickFolder: () -> Unit
+) {
     val hasCsv = snapshot.csvFileName != null
     Row(
         modifier = Modifier
@@ -214,6 +257,7 @@ private fun StatusBanner(snapshot: LibrarySnapshot) {
             .padding(horizontal = 16.dp, vertical = 6.dp)
             .clip(RoundedCornerShape(12.dp))
             .background(SurfaceCard)
+            .clickable(onClick = onClickFolder)
             .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -227,13 +271,15 @@ private fun StatusBanner(snapshot: LibrarySnapshot) {
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = if (hasCsv) {
-                    "CSV 연동됨 · 총 ${snapshot.totalVideos}개 영상"
+                    "${snapshot.rootDir.name} · 총 ${snapshot.totalVideos}개 영상"
                 } else {
-                    "CSV 파일 없음 · 총 ${snapshot.totalVideos}개 영상"
+                    "${snapshot.rootDir.name} · CSV 없음 · 총 ${snapshot.totalVideos}개"
                 },
                 style = MaterialTheme.typography.labelMedium,
                 color = TextPrimary,
-                fontWeight = FontWeight.Medium
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
             Text(
                 text = snapshot.csvFileName ?: snapshot.rootDir.absolutePath,
@@ -243,6 +289,13 @@ private fun StatusBanner(snapshot: LibrarySnapshot) {
                 overflow = TextOverflow.Ellipsis
             )
         }
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(
+            text = "폴더 변경",
+            style = MaterialTheme.typography.labelSmall,
+            color = AccentCyan,
+            fontWeight = FontWeight.SemiBold
+        )
     }
 }
 
@@ -320,6 +373,7 @@ private fun categoryVisual(name: String): Pair<ImageVector, Color> = when {
 private fun EmptyStateView(
     title: String,
     description: String,
+    onBrowseFolder: () -> Unit,
     onRetry: () -> Unit
 ) {
     Column(
@@ -340,60 +394,37 @@ private fun EmptyStateView(
             text = title,
             style = MaterialTheme.typography.titleMedium,
             color = TextPrimary,
-            fontWeight = FontWeight.SemiBold
+            fontWeight = FontWeight.SemiBold,
+            textAlign = TextAlign.Center
         )
         Spacer(modifier = Modifier.height(8.dp))
         Text(
             text = description,
             style = MaterialTheme.typography.bodySmall,
             color = TextSecondary,
-            lineHeight = 20.sp
+            lineHeight = 20.sp,
+            textAlign = TextAlign.Center
         )
-        Spacer(modifier = Modifier.height(16.dp))
+        Spacer(modifier = Modifier.height(20.dp))
+        Button(
+            onClick = onBrowseFolder,
+            colors = ButtonDefaults.buttonColors(
+                containerColor = YouTubeRed,
+                contentColor = Color.White
+            ),
+            shape = RoundedCornerShape(12.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.FolderOpen,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp)
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(text = "폴더 탐색해서 선택하기", fontWeight = FontWeight.SemiBold)
+        }
+        Spacer(modifier = Modifier.height(8.dp))
         TextButton(onClick = onRetry) {
-            Text(text = "다시 확인", color = YouTubeRed, fontWeight = FontWeight.SemiBold)
+            Text(text = "다시 확인", color = TextSecondary, fontWeight = FontWeight.Medium)
         }
     }
-}
-
-@Composable
-private fun FolderPathDialog(
-    currentPath: String,
-    defaultPath: String,
-    onDismiss: () -> Unit,
-    onSave: (String?) -> Unit
-) {
-    var input by remember { mutableStateOf(currentPath) }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = SurfaceCardElevated,
-        title = {
-            Text(text = "PT 영상 폴더 경로", color = TextPrimary, fontWeight = FontWeight.Bold)
-        },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = "기본 경로는 DCIM/PT 영상분류입니다.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = TextSecondary
-                )
-                OutlinedTextField(
-                    value = input,
-                    onValueChange = { input = it },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = { onSave(null) }) {
-                Text(text = "기본값 복원", color = TextSecondary)
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = { onSave(input.takeIf { it.isNotBlank() && it != defaultPath }) }) {
-                Text(text = "저장", color = YouTubeRed, fontWeight = FontWeight.Bold)
-            }
-        }
-    )
 }

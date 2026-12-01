@@ -3,12 +3,20 @@ package com.weighttrainer.app
 import com.weighttrainer.app.data.CsvParser
 import com.weighttrainer.app.data.NaturalOrderComparator
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
 import java.text.Normalizer
 
 class CsvParserTest {
+
+    @get:Rule
+    val tempFolder = TemporaryFolder()
 
     @Test
     fun parsesBomAndMultilineQuotedFields() {
@@ -57,8 +65,87 @@ class CsvParserTest {
     }
 
     @Test
+    fun updatesExistingAndAppendsNewRowsPreservingBomAndOtherColumns() {
+        val csvFile = File(tempFolder.root, "report.csv")
+        csvFile.writeText(
+            "\uFEFF분류 폴더,파일명,원본 파일명,기구명,운동이름,운동부위,운동방법,자세 수정 및 주의할 점\r\n" +
+                "가슴,대흉근_01.mp4,orig1.mp4,바벨,벤치프레스,대흉근,원래 방법,원래 자세\r\n" +
+                "등,광배근_01.mp4,orig2.mp4,머신,하이 로우,광배근,등 방법,등 자세",
+            Charsets.UTF_8
+        )
+
+        CsvParser.updateExerciseInfo(
+            csvFile = csvFile,
+            folderName = "가슴",
+            fileName = "대흉근_01.mp4",
+            targetMuscles = "대흉근 (중부, 상부)",
+            method = "• 수정 방법 1\n• \"천천히\" 내리기",
+            postureCorrections = "• 수정된 자세 포인트"
+        )
+
+        // Appending a brand-new row not previously in CSV
+        CsvParser.updateExerciseInfo(
+            csvFile = csvFile,
+            folderName = "어깨",
+            fileName = "신규_01.mp4",
+            targetMuscles = "측면 삼각근",
+            method = "사이드 레터럴 레이즈",
+            postureCorrections = "승모근 힘 빼기"
+        )
+
+        // Verify UTF-8 BOM is preserved
+        val bytes = csvFile.readBytes()
+        assertEquals(0xEF.toByte(), bytes[0])
+        assertEquals(0xBB.toByte(), bytes[1])
+        assertEquals(0xBF.toByte(), bytes[2])
+
+        val reloaded = CsvParser.parseFile(csvFile)
+        assertEquals(3, reloaded.size)
+
+        val updated = reloaded.find("가슴", "대흉근_01.mp4")!!
+        assertEquals("orig1.mp4", updated.originalFileName)
+        assertEquals("바벨", updated.equipment)
+        assertEquals("벤치프레스", updated.exerciseName)
+        assertEquals("대흉근 (중부, 상부)", updated.targetMuscles)
+        assertEquals("• 수정 방법 1\n• \"천천히\" 내리기", updated.method)
+        assertEquals("• 수정된 자세 포인트", updated.postureCorrections)
+
+        val untouched = reloaded.find("등", "광배근_01.mp4")!!
+        assertEquals("등 자세", untouched.postureCorrections)
+
+        val appended = reloaded.find("어깨", "신규_01.mp4")!!
+        assertEquals("측면 삼각근", appended.targetMuscles)
+        assertEquals("승모근 힘 빼기", appended.postureCorrections)
+    }
+
+    @Test
+    fun deletesMatchingCsvRowIncludingCrossFolderFallback() {
+        val csvFile = File(tempFolder.root, "report_del.csv")
+        csvFile.writeText(
+            "\uFEFF분류 폴더,파일명,원본 파일명,기구명,운동이름,운동부위,운동방법,자세 수정 및 주의할 점\r\n" +
+                "가슴,대흉근_01.mp4,o1.mp4,바벨,벤치1,대흉근,방법1,자세1\r\n" +
+                "기타,상완삼두근_01.mp4,o2.mp4,바벨,삼두1,삼두근,방법2,자세2\r\n" +
+                "등,광배근_01.mp4,o3.mp4,머신,로우1,광배근,방법3,자세3",
+            Charsets.UTF_8
+        )
+
+        // Delete video moved into 가슴 while CSV says 기타
+        val deleted = CsvParser.deleteExerciseRow(csvFile, "가슴", "상완삼두근_01.mp4")
+        assertTrue(deleted)
+
+        val notFound = CsvParser.deleteExerciseRow(csvFile, "가슴", "없는파일.mp4")
+        assertFalse(notFound)
+
+        val reloaded = CsvParser.parseFile(csvFile)
+        assertEquals(2, reloaded.size)
+        assertNotNull(reloaded.find("가슴", "대흉근_01.mp4"))
+        assertNull(reloaded.find("가슴", "상완삼두근_01.mp4"))
+        assertNotNull(reloaded.find("등", "광배근_01.mp4"))
+    }
+
+    @Test
     fun parsesLocalPtReportIfPresent() {
-        val localCsv = java.io.File("../PT 영상/sorted_report_20261127_174408.csv")
+        val localCsv = File("../PT 영상/sorted_report_20261127_174408.csv")
         if (!localCsv.exists()) return
 
         val index = CsvParser.parseFile(localCsv)
@@ -70,7 +157,6 @@ class CsvParserTest {
         assertTrue(chest.method.isNotBlank())
         assertTrue(chest.postureCorrections.isNotBlank())
 
-        // Triceps moved into 가슴 folder locally while CSV says 기타
         val movedTriceps = index.find("가슴", "상완삼두근_01.mp4")
         assertNotNull(movedTriceps)
         assertTrue(movedTriceps!!.targetMuscles.contains("상완삼두근"))

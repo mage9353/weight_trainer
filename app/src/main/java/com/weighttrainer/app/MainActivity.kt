@@ -9,6 +9,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.provider.Settings
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -69,9 +70,16 @@ private fun WeightTrainerApp(viewModel: MainViewModel) {
         }
     }
 
-    // Check permission on first launch and whenever returning from Settings
     LaunchedEffect(Unit) {
         viewModel.onPermissionStatusChanged(hasAllFilesAccess(context))
+    }
+
+    LaunchedEffect(uiState.statusMessage) {
+        val msg = uiState.statusMessage
+        if (!msg.isNullOrBlank()) {
+            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+            viewModel.clearStatusMessage()
+        }
     }
 
     DisposableEffect(lifecycleOwner) {
@@ -88,7 +96,7 @@ private fun WeightTrainerApp(viewModel: MainViewModel) {
 
     if (!uiState.hasPermission) {
         PermissionScreen(
-            folderPath = viewModel.getCurrentRootPath(),
+            folderPath = viewModel.getCurrentRootDir().absolutePath,
             onRequestPermission = requestStoragePermission
         )
         return
@@ -99,11 +107,16 @@ private fun WeightTrainerApp(viewModel: MainViewModel) {
             CategoryScreen(
                 snapshot = uiState.snapshot,
                 isLoading = uiState.isLoading,
-                defaultRootPath = viewModel.getDefaultRootPath(),
-                currentRootPath = viewModel.getCurrentRootPath(),
+                currentRootDir = viewModel.getCurrentRootDir(),
+                storageRootDir = viewModel.getStorageRootDir(),
+                dcimDir = viewModel.getDcimDir(),
+                initialScroll = viewModel.getCategoryScroll(),
+                onSaveScroll = viewModel::saveCategoryScroll,
+                onListChildDirs = viewModel::listChildDirectories,
+                onInspectDir = viewModel::inspectDirectory,
                 onSelectCategory = viewModel::openCategory,
                 onRefresh = viewModel::refreshLibrary,
-                onUpdateRootPath = viewModel::updateRootPath
+                onSelectRootFolder = viewModel::updateRootFolder
             )
         }
 
@@ -113,8 +126,13 @@ private fun WeightTrainerApp(viewModel: MainViewModel) {
             if (category != null) {
                 VideoListScreen(
                     category = category,
+                    initialScroll = viewModel.getVideoListScroll(category.name),
+                    onSaveScroll = { idx, offset ->
+                        viewModel.saveVideoListScroll(category.name, idx, offset)
+                    },
                     onBack = { viewModel.navigateBack() },
-                    onSelectVideo = viewModel::openVideo
+                    onSelectVideo = viewModel::openVideo,
+                    onDeleteVideo = viewModel::deleteVideo
                 )
             } else {
                 LaunchedEffect(screen) { viewModel.navigateBack() }
@@ -126,7 +144,13 @@ private fun WeightTrainerApp(viewModel: MainViewModel) {
             if (video != null) {
                 PlayerScreen(
                     video = video,
-                    onBack = { viewModel.navigateBack() }
+                    onBack = { viewModel.navigateBack() },
+                    onSaveExerciseInfo = { muscles, method, posture ->
+                        viewModel.updateExerciseInfo(video, muscles, method, posture)
+                    },
+                    onDeleteVideo = {
+                        viewModel.deleteVideo(video)
+                    }
                 )
             } else {
                 LaunchedEffect(screen) { viewModel.navigateBack() }

@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -37,6 +38,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FitnessCenter
 import androidx.compose.material.icons.rounded.Forward5
 import androidx.compose.material.icons.rounded.Fullscreen
@@ -49,13 +53,19 @@ import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.Replay5
 import androidx.compose.material.icons.rounded.ScreenRotation
 import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -83,6 +93,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -100,6 +112,7 @@ import com.weighttrainer.app.data.VideoItem
 import com.weighttrainer.app.ui.theme.AccentAmber
 import com.weighttrainer.app.ui.theme.AccentCyan
 import com.weighttrainer.app.ui.theme.SurfaceCard
+import com.weighttrainer.app.ui.theme.SurfaceCardElevated
 import com.weighttrainer.app.ui.theme.SurfaceDark
 import com.weighttrainer.app.ui.theme.TextPrimary
 import com.weighttrainer.app.ui.theme.TextSecondary
@@ -110,7 +123,9 @@ import kotlinx.coroutines.delay
 @Composable
 fun PlayerScreen(
     video: VideoItem,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    onSaveExerciseInfo: (targetMuscles: String, method: String, postureCorrections: String) -> Unit,
+    onDeleteVideo: () -> Unit
 ) {
     val context = LocalContext.current
     val activity = context as? Activity
@@ -122,6 +137,9 @@ fun PlayerScreen(
     var showControls by remember { mutableStateOf(true) }
     var interactionNonce by remember { mutableStateOf(0) }
     var isRepeatOne by remember { mutableStateOf(false) }
+
+    var showEditDialog by remember { mutableStateOf(false) }
+    var showDeleteDialog by remember { mutableStateOf(false) }
 
     var isPlaying by remember { mutableStateOf(true) }
     var playbackState by remember { mutableStateOf(Player.STATE_BUFFERING) }
@@ -272,6 +290,16 @@ fun PlayerScreen(
         }
     }
 
+    val openEditor: () -> Unit = {
+        exoPlayer.pause()
+        showEditDialog = true
+    }
+
+    val openDeleteConfirm: () -> Unit = {
+        exoPlayer.pause()
+        showDeleteDialog = true
+    }
+
     val videoSurface: @Composable (Modifier) -> Unit = { containerModifier ->
         YouTubeVideoSurface(
             modifier = containerModifier,
@@ -343,6 +371,8 @@ fun PlayerScreen(
                 ) {
                     ExerciseInfoPanel(
                         info = video.exerciseInfo,
+                        onEditClick = openEditor,
+                        onDeleteClick = openDeleteConfirm,
                         modifier = Modifier
                             .weight(0.42f)
                             .fillMaxHeight()
@@ -369,6 +399,8 @@ fun PlayerScreen(
                     )
                     ExerciseInfoPanel(
                         info = video.exerciseInfo,
+                        onEditClick = openEditor,
+                        onDeleteClick = openDeleteConfirm,
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f)
@@ -376,6 +408,30 @@ fun PlayerScreen(
                 }
             }
         }
+    }
+
+    if (showEditDialog) {
+        EditExerciseInfoDialog(
+            videoTitle = video.displayName,
+            initialInfo = video.exerciseInfo,
+            onDismiss = { showEditDialog = false },
+            onSave = { muscles, method, posture ->
+                showEditDialog = false
+                onSaveExerciseInfo(muscles, method, posture)
+            }
+        )
+    }
+
+    if (showDeleteDialog) {
+        DeleteVideoConfirmDialog(
+            video = video,
+            onDismiss = { showDeleteDialog = false },
+            onConfirm = {
+                showDeleteDialog = false
+                exoPlayer.stop()
+                onDeleteVideo()
+            }
+        )
     }
 }
 
@@ -794,15 +850,79 @@ private fun YouTubeSeekBar(
 @Composable
 private fun ExerciseInfoPanel(
     info: ExerciseInfo?,
+    onEditClick: () -> Unit,
+    onDeleteClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     Column(
         modifier = modifier
             .background(SurfaceDark)
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 14.dp, vertical = 12.dp),
+            .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        // Action Bar: Edit CSV Info + Delete Video
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = "운동 정보",
+                style = MaterialTheme.typography.labelLarge,
+                color = TextSecondary,
+                fontWeight = FontWeight.SemiBold
+            )
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(SurfaceCardElevated)
+                        .clickable(onClick = onEditClick)
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Edit,
+                        contentDescription = "운동 정보 수정",
+                        tint = AccentCyan,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = "수정",
+                        color = TextPrimary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(SurfaceCardElevated)
+                        .clickable(onClick = onDeleteClick)
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.DeleteOutline,
+                        contentDescription = "영상 삭제",
+                        tint = YouTubeRed,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = "삭제",
+                        color = YouTubeRed,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+            }
+        }
+
         if (info == null) {
             Card(
                 colors = CardDefaults.cardColors(containerColor = SurfaceCard),
@@ -818,7 +938,7 @@ private fun ExerciseInfoPanel(
                     )
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        text = "DCIM/PT 영상분류 폴더에 sorted_report_20261127_174408.csv 파일과 해당 파일명 항목이 있는지 확인해 주세요.",
+                        text = "우측 상단 '수정' 버튼을 눌러 운동 부위, 운동 방법, 자세 수정 내용을 직접 입력해 CSV에 저장할 수 있습니다.",
                         style = MaterialTheme.typography.bodySmall,
                         color = TextSecondary,
                         lineHeight = 20.sp
@@ -903,6 +1023,137 @@ private fun InfoSectionCard(
                 color = TextPrimary,
                 lineHeight = 22.sp
             )
+        }
+    }
+}
+
+@Composable
+private fun EditExerciseInfoDialog(
+    videoTitle: String,
+    initialInfo: ExerciseInfo?,
+    onDismiss: () -> Unit,
+    onSave: (targetMuscles: String, method: String, postureCorrections: String) -> Unit
+) {
+    var musclesText by remember(initialInfo) { mutableStateOf(initialInfo?.targetMuscles.orEmpty()) }
+    var methodText by remember(initialInfo) { mutableStateOf(initialInfo?.method.orEmpty()) }
+    var postureText by remember(initialInfo) { mutableStateOf(initialInfo?.postureCorrections.orEmpty()) }
+
+    val fieldColors = OutlinedTextFieldDefaults.colors(
+        focusedBorderColor = AccentCyan,
+        unfocusedBorderColor = Color(0xFF3A3A48),
+        focusedTextColor = TextPrimary,
+        unfocusedTextColor = TextPrimary,
+        focusedLabelColor = AccentCyan,
+        unfocusedLabelColor = TextSecondary,
+        cursorColor = YouTubeRed
+    )
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            color = SurfaceDark,
+            shape = RoundedCornerShape(20.dp),
+            modifier = Modifier
+                .fillMaxWidth(0.94f)
+                .fillMaxHeight(0.86f)
+                .imePadding()
+        ) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(SurfaceCard)
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "운동 정보 수정",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = TextPrimary,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = videoTitle,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "닫기",
+                            tint = TextSecondary
+                        )
+                    }
+                }
+
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .verticalScroll(rememberScrollState())
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    OutlinedTextField(
+                        value = musclesText,
+                        onValueChange = { musclesText = it },
+                        label = { Text("운동 부위") },
+                        colors = fieldColors,
+                        minLines = 2,
+                        maxLines = 5,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    OutlinedTextField(
+                        value = methodText,
+                        onValueChange = { methodText = it },
+                        label = { Text("운동 방법") },
+                        colors = fieldColors,
+                        minLines = 4,
+                        maxLines = 10,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    OutlinedTextField(
+                        value = postureText,
+                        onValueChange = { postureText = it },
+                        label = { Text("자세 수정 및 주의할 점") },
+                        colors = fieldColors,
+                        minLines = 4,
+                        maxLines = 10,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(SurfaceCard)
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TextButton(onClick = onDismiss) {
+                        Text(text = "취소", color = TextSecondary)
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Button(
+                        onClick = { onSave(musclesText, methodText, postureText) },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = YouTubeRed,
+                            contentColor = Color.White
+                        ),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Text(text = "CSV에 저장", fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
         }
     }
 }

@@ -18,6 +18,10 @@ object VideoThumbnailCache {
 
     fun getCached(file: File): VideoThumbMeta? = cache.get(file.absolutePath)
 
+    fun evict(file: File) {
+        cache.remove(file.absolutePath)
+    }
+
     suspend fun load(file: File): VideoThumbMeta = withContext(Dispatchers.IO) {
         val key = file.absolutePath
         cache.get(key)?.let { return@withContext it }
