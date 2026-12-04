@@ -122,6 +122,7 @@ class VideoRepository(context: Context) {
                 rootExists = false,
                 csvFileName = null,
                 categories = emptyList(),
+                exerciseGroups = emptyList(),
                 totalVideos = 0
             )
         }
@@ -183,12 +184,31 @@ class VideoRepository(context: Context) {
             )
         }
 
+        val allVideos = categories.flatMap { it.videos }
+        val exerciseGroups = allVideos
+            .groupBy { it.normalizedExerciseName }
+            .entries
+            .sortedWith(compareBy(NaturalOrderComparator) { it.key })
+            .map { (exerciseName, groupVideos) ->
+                val sortedVideos = groupVideos.sortedWith(
+                    compareBy<VideoItem, String>(NaturalOrderComparator) { it.categoryName }
+                        .thenBy(NaturalOrderComparator) { it.displayName }
+                )
+                val bodyParts = sortedVideos.map { it.categoryName }.distinct()
+                ExerciseGroup(
+                    name = exerciseName,
+                    bodyParts = bodyParts,
+                    videos = sortedVideos
+                )
+            }
+
         return LibrarySnapshot(
             rootDir = rootDir,
             rootExists = true,
             csvFileName = csvFile?.name,
             categories = categories,
-            totalVideos = categories.sumOf { it.videos.size }
+            exerciseGroups = exerciseGroups,
+            totalVideos = allVideos.size
         )
     }
 

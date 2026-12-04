@@ -50,6 +50,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -66,12 +67,15 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.weighttrainer.app.data.BodyPartCategory
+import com.weighttrainer.app.data.BrowseMode
 import com.weighttrainer.app.data.DirectoryEntry
+import com.weighttrainer.app.data.ExerciseGroup
 import com.weighttrainer.app.data.LibrarySnapshot
 import com.weighttrainer.app.ui.theme.AccentAmber
 import com.weighttrainer.app.ui.theme.AccentCyan
 import com.weighttrainer.app.ui.theme.AccentGreen
 import com.weighttrainer.app.ui.theme.SurfaceCard
+import com.weighttrainer.app.ui.theme.SurfaceCardElevated
 import com.weighttrainer.app.ui.theme.SurfaceDark
 import com.weighttrainer.app.ui.theme.TextPrimary
 import com.weighttrainer.app.ui.theme.TextSecondary
@@ -83,39 +87,22 @@ import java.io.File
 fun CategoryScreen(
     snapshot: LibrarySnapshot?,
     isLoading: Boolean,
+    browseMode: BrowseMode,
     currentRootDir: File,
     storageRootDir: File,
     dcimDir: File,
-    initialScroll: Pair<Int, Int>,
-    onSaveScroll: (Int, Int) -> Unit,
+    getInitialScroll: (BrowseMode) -> Pair<Int, Int>,
+    onSaveScroll: (BrowseMode, Int, Int) -> Unit,
+    onSelectBrowseMode: (BrowseMode) -> Unit,
     onListChildDirs: (File) -> List<DirectoryEntry>,
     onInspectDir: (File) -> DirectoryEntry,
     onSelectCategory: (BodyPartCategory) -> Unit,
+    onSelectExerciseGroup: (ExerciseGroup) -> Unit,
     onRefresh: () -> Unit,
     onSelectRootFolder: (File) -> Unit
 ) {
     var showFolderBrowser by remember { mutableStateOf(false) }
     val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
-
-    val maxIdx = ((snapshot?.categories?.size ?: 1) - 1).coerceAtLeast(0)
-    val gridState = rememberLazyGridState(
-        initialFirstVisibleItemIndex = initialScroll.first.coerceIn(0, maxIdx),
-        initialFirstVisibleItemScrollOffset = initialScroll.second.coerceAtLeast(0)
-    )
-
-    LaunchedEffect(gridState) {
-        snapshotFlow {
-            gridState.firstVisibleItemIndex to gridState.firstVisibleItemScrollOffset
-        }.collect { (idx, offset) ->
-            onSaveScroll(idx, offset)
-        }
-    }
-
-    DisposableEffect(gridState) {
-        onDispose {
-            onSaveScroll(gridState.firstVisibleItemIndex, gridState.firstVisibleItemScrollOffset)
-        }
-    }
 
     Scaffold(
         containerColor = SurfaceDark,
@@ -143,7 +130,7 @@ fun CategoryScreen(
                         }
                         Spacer(modifier = Modifier.width(10.dp))
                         Text(
-                            text = "PT 운동 부위 선택",
+                            text = "PT 운동 영상",
                             fontWeight = FontWeight.Bold,
                             fontSize = 20.sp
                         )
@@ -180,6 +167,14 @@ fun CategoryScreen(
                 )
             }
 
+            // Segmented view mode selector: 운동 부위별 vs 운동별
+            BrowseModeSelector(
+                selectedMode = browseMode,
+                bodyPartCount = snapshot?.categories?.size ?: 0,
+                exerciseCount = snapshot?.exerciseGroups?.size ?: 0,
+                onSelectMode = onSelectBrowseMode
+            )
+
             when {
                 isLoading && snapshot == null -> {
                     Box(
@@ -209,19 +204,68 @@ fun CategoryScreen(
                 }
 
                 else -> {
-                    LazyVerticalGrid(
-                        state = gridState,
-                        columns = GridCells.Fixed(if (isLandscape) 3 else 2),
-                        contentPadding = PaddingValues(16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                        modifier = Modifier.fillMaxSize()
-                    ) {
-                        items(snapshot.categories, key = { it.name }) { category ->
-                            CategoryCard(
-                                category = category,
-                                onClick = { onSelectCategory(category) }
-                            )
+                    key(browseMode) {
+                        val itemCount = when (browseMode) {
+                            BrowseMode.BY_BODY_PART -> snapshot.categories.size
+                            BrowseMode.BY_EXERCISE -> snapshot.exerciseGroups.size
+                        }
+                        val initialScroll = remember(browseMode) { getInitialScroll(browseMode) }
+                        val maxIdx = (itemCount - 1).coerceAtLeast(0)
+                        val gridState = rememberLazyGridState(
+                            initialFirstVisibleItemIndex = initialScroll.first.coerceIn(0, maxIdx),
+                            initialFirstVisibleItemScrollOffset = initialScroll.second.coerceAtLeast(0)
+                        )
+
+                        LaunchedEffect(gridState, browseMode) {
+                            snapshotFlow {
+                                gridState.firstVisibleItemIndex to gridState.firstVisibleItemScrollOffset
+                            }.collect { (idx, offset) ->
+                                onSaveScroll(browseMode, idx, offset)
+                            }
+                        }
+
+                        DisposableEffect(gridState, browseMode) {
+                            onDispose {
+                                onSaveScroll(
+                                    browseMode,
+                                    gridState.firstVisibleItemIndex,
+                                    gridState.firstVisibleItemScrollOffset
+                                )
+                            }
+                        }
+
+                        LazyVerticalGrid(
+                            state = gridState,
+                            columns = GridCells.Fixed(if (isLandscape) 3 else 2),
+                            contentPadding = PaddingValues(
+                                start = 16.dp,
+                                end = 16.dp,
+                                top = 8.dp,
+                                bottom = 16.dp
+                            ),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.fillMaxSize()
+                        ) {
+                            when (browseMode) {
+                                BrowseMode.BY_BODY_PART -> {
+                                    items(snapshot.categories, key = { "part:${it.name}" }) { category ->
+                                        CategoryCard(
+                                            category = category,
+                                            onClick = { onSelectCategory(category) }
+                                        )
+                                    }
+                                }
+
+                                BrowseMode.BY_EXERCISE -> {
+                                    items(snapshot.exerciseGroups, key = { "ex:${it.name}" }) { group ->
+                                        ExerciseGroupCard(
+                                            group = group,
+                                            onClick = { onSelectExerciseGroup(group) }
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -246,6 +290,63 @@ fun CategoryScreen(
 }
 
 @Composable
+private fun BrowseModeSelector(
+    selectedMode: BrowseMode,
+    bodyPartCount: Int,
+    exerciseCount: Int,
+    onSelectMode: (BrowseMode) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 8.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(SurfaceCard)
+            .padding(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        ModeSegmentButton(
+            label = if (bodyPartCount > 0) "운동 부위별 ($bodyPartCount)" else "운동 부위별",
+            selected = selectedMode == BrowseMode.BY_BODY_PART,
+            onClick = { onSelectMode(BrowseMode.BY_BODY_PART) },
+            modifier = Modifier.weight(1f)
+        )
+        ModeSegmentButton(
+            label = if (exerciseCount > 0) "운동별 ($exerciseCount)" else "운동별",
+            selected = selectedMode == BrowseMode.BY_EXERCISE,
+            onClick = { onSelectMode(BrowseMode.BY_EXERCISE) },
+            modifier = Modifier.weight(1f)
+        )
+    }
+}
+
+@Composable
+private fun ModeSegmentButton(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(9.dp))
+            .background(if (selected) YouTubeRed else Color.Transparent)
+            .clickable(onClick = onClick)
+            .padding(vertical = 10.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            color = if (selected) Color.White else TextSecondary,
+            fontSize = 14.sp,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
 private fun StatusBanner(
     snapshot: LibrarySnapshot,
     onClickFolder: () -> Unit
@@ -254,7 +355,7 @@ private fun StatusBanner(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 6.dp)
+            .padding(horizontal = 16.dp, vertical = 4.dp)
             .clip(RoundedCornerShape(12.dp))
             .background(SurfaceCard)
             .clickable(onClick = onClickFolder)
@@ -352,6 +453,79 @@ private fun CategoryCard(
                 Spacer(modifier = Modifier.width(4.dp))
                 Text(
                     text = "${category.videos.size}개 영상",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ExerciseGroupCard(
+    group: ExerciseGroup,
+    onClick: () -> Unit
+) {
+    val primaryPart = group.bodyParts.firstOrNull().orEmpty()
+    val (_, tint) = categoryVisual(primaryPart)
+
+    Card(
+        colors = CardDefaults.cardColors(containerColor = SurfaceCard),
+        shape = RoundedCornerShape(16.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(onClick = onClick)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp)
+        ) {
+            // Body part pill badge
+            if (group.bodyParts.isNotEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(tint.copy(alpha = 0.16f))
+                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                ) {
+                    Text(
+                        text = group.bodyParts.joinToString(" · "),
+                        color = tint,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            Text(
+                text = group.name,
+                style = MaterialTheme.typography.titleMedium,
+                color = TextPrimary,
+                fontWeight = FontWeight.Bold,
+                maxLines = 2,
+                minLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                lineHeight = 22.sp
+            )
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = Icons.Rounded.PlayCircleOutline,
+                    contentDescription = null,
+                    tint = TextSecondary,
+                    modifier = Modifier.size(15.dp)
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+                Text(
+                    text = "${group.videos.size}개 영상",
                     style = MaterialTheme.typography.bodySmall,
                     color = TextSecondary
                 )

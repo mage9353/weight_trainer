@@ -51,10 +51,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.weighttrainer.app.data.BodyPartCategory
 import com.weighttrainer.app.data.VideoItem
 import com.weighttrainer.app.data.VideoThumbMeta
 import com.weighttrainer.app.data.VideoThumbnailCache
+import com.weighttrainer.app.ui.theme.AccentAmber
 import com.weighttrainer.app.ui.theme.AccentCyan
 import com.weighttrainer.app.ui.theme.SurfaceCard
 import com.weighttrainer.app.ui.theme.SurfaceCardElevated
@@ -66,14 +66,16 @@ import com.weighttrainer.app.ui.theme.YouTubeRed
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun VideoListScreen(
-    category: BodyPartCategory,
+    title: String,
+    videos: List<VideoItem>,
+    showBodyPartBadge: Boolean,
     initialScroll: Pair<Int, Int>,
     onSaveScroll: (Int, Int) -> Unit,
     onBack: () -> Unit,
     onSelectVideo: (VideoItem) -> Unit,
     onDeleteVideo: (VideoItem) -> Unit
 ) {
-    val maxIdx = (category.videos.size - 1).coerceAtLeast(0)
+    val maxIdx = (videos.size - 1).coerceAtLeast(0)
     val listState = rememberLazyListState(
         initialFirstVisibleItemIndex = initialScroll.first.coerceIn(0, maxIdx),
         initialFirstVisibleItemScrollOffset = initialScroll.second.coerceAtLeast(0)
@@ -115,12 +117,14 @@ fun VideoListScreen(
                 title = {
                     Column {
                         Text(
-                            text = category.name,
+                            text = title,
                             fontWeight = FontWeight.Bold,
-                            fontSize = 19.sp
+                            fontSize = 19.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = "${category.videos.size}개 영상",
+                            text = "${videos.size}개 영상",
                             style = MaterialTheme.typography.labelSmall,
                             color = TextSecondary
                         )
@@ -137,9 +141,10 @@ fun VideoListScreen(
             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            items(category.videos, key = { it.file.absolutePath }) { video ->
+            items(videos, key = { it.file.absolutePath }) { video ->
                 VideoRowItem(
                     video = video,
+                    showBodyPartBadge = showBodyPartBadge,
                     onClick = { onSelectVideo(video) },
                     onRequestDelete = { pendingDeleteVideo = video }
                 )
@@ -162,6 +167,7 @@ fun VideoListScreen(
 @Composable
 private fun VideoRowItem(
     video: VideoItem,
+    showBodyPartBadge: Boolean,
     onClick: () -> Unit,
     onRequestDelete: () -> Unit
 ) {
@@ -256,14 +262,29 @@ private fun VideoRowItem(
                 )
             }
 
-            if (video.exerciseInfo != null) {
+            if (showBodyPartBadge || video.exerciseInfo != null) {
                 Spacer(modifier = Modifier.height(6.dp))
-                Text(
-                    text = "자세 가이드 포함",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = AccentCyan,
-                    fontWeight = FontWeight.Medium
-                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (showBodyPartBadge) {
+                        Text(
+                            text = video.categoryName,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = AccentAmber,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    if (video.exerciseInfo != null) {
+                        Text(
+                            text = "자세 가이드 포함",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = AccentCyan,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                }
             }
         }
 

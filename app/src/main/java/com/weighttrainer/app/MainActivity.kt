@@ -27,6 +27,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.weighttrainer.app.data.BrowseMode
 import com.weighttrainer.app.ui.AppScreen
 import com.weighttrainer.app.ui.MainViewModel
 import com.weighttrainer.app.ui.screens.CategoryScreen
@@ -103,18 +104,21 @@ private fun WeightTrainerApp(viewModel: MainViewModel) {
     }
 
     when (val screen = uiState.screen) {
-        AppScreen.Categories -> {
+        AppScreen.Home -> {
             CategoryScreen(
                 snapshot = uiState.snapshot,
                 isLoading = uiState.isLoading,
+                browseMode = uiState.browseMode,
                 currentRootDir = viewModel.getCurrentRootDir(),
                 storageRootDir = viewModel.getStorageRootDir(),
                 dcimDir = viewModel.getDcimDir(),
-                initialScroll = viewModel.getCategoryScroll(),
-                onSaveScroll = viewModel::saveCategoryScroll,
+                getInitialScroll = viewModel::getHomeScroll,
+                onSaveScroll = viewModel::saveHomeScroll,
+                onSelectBrowseMode = viewModel::setBrowseMode,
                 onListChildDirs = viewModel::listChildDirectories,
                 onInspectDir = viewModel::inspectDirectory,
                 onSelectCategory = viewModel::openCategory,
+                onSelectExerciseGroup = viewModel::openExerciseGroup,
                 onRefresh = viewModel::refreshLibrary,
                 onSelectRootFolder = viewModel::updateRootFolder
             )
@@ -122,16 +126,20 @@ private fun WeightTrainerApp(viewModel: MainViewModel) {
 
         is AppScreen.VideoList -> {
             BackHandler { viewModel.navigateBack() }
-            val category = uiState.currentCategory
-            if (category != null) {
+            val videos = uiState.currentGroupVideos
+            if (videos != null) {
                 VideoListScreen(
-                    category = category,
-                    initialScroll = viewModel.getVideoListScroll(category.name),
+                    title = screen.groupName,
+                    videos = videos,
+                    showBodyPartBadge = screen.mode == BrowseMode.BY_EXERCISE,
+                    initialScroll = viewModel.getVideoListScroll(screen.mode, screen.groupName),
                     onSaveScroll = { idx, offset ->
-                        viewModel.saveVideoListScroll(category.name, idx, offset)
+                        viewModel.saveVideoListScroll(screen.mode, screen.groupName, idx, offset)
                     },
                     onBack = { viewModel.navigateBack() },
-                    onSelectVideo = viewModel::openVideo,
+                    onSelectVideo = { video ->
+                        viewModel.openVideo(screen.mode, screen.groupName, video)
+                    },
                     onDeleteVideo = viewModel::deleteVideo
                 )
             } else {

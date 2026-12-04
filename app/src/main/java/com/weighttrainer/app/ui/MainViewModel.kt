@@ -4,7 +4,9 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.weighttrainer.app.data.BodyPartCategory
+import com.weighttrainer.app.data.BrowseMode
 import com.weighttrainer.app.data.DirectoryEntry
+import com.weighttrainer.app.data.ExerciseGroup
 import com.weighttrainer.app.data.LibrarySnapshot
 import com.weighttrainer.app.data.VideoItem
 import com.weighttrainer.app.data.VideoRepository
@@ -17,27 +19,34 @@ import kotlinx.coroutines.launch
 import java.io.File
 
 sealed interface AppScreen {
-    data object Categories : AppScreen
-    data class VideoList(val categoryName: String) : AppScreen
-    data class Player(val categoryName: String, val videoPath: String) : AppScreen
+    data object Home : AppScreen
+    data class VideoList(val mode: BrowseMode, val groupName: String) : AppScreen
+    data class Player(val mode: BrowseMode, val groupName: String, val videoPath: String) : AppScreen
 }
 
 data class MainUiState(
     val hasPermission: Boolean = false,
     val isLoading: Boolean = false,
     val snapshot: LibrarySnapshot? = null,
-    val screen: AppScreen = AppScreen.Categories,
+    val browseMode: BrowseMode = BrowseMode.BY_BODY_PART,
+    val screen: AppScreen = AppScreen.Home,
     val errorMessage: String? = null,
     val statusMessage: String? = null
 ) {
-    val currentCategory: BodyPartCategory?
+    val currentGroupVideos: List<VideoItem>?
         get() {
-            val name = when (val s = screen) {
-                is AppScreen.VideoList -> s.categoryName
-                is AppScreen.Player -> s.categoryName
-                else -> null
-            } ?: return null
-            return snapshot?.categories?.firstOrNull { it.name == name }
+            val (mode, groupName) = when (val s = screen) {
+                is AppScreen.VideoList -> s.mode to s.groupName
+                is AppScreen.Player -> s.mode to s.groupName
+                AppScreen.Home -> return null
+            }
+            val snap = snapshot ?: return null
+            return when (mode) {
+                BrowseMode.BY_BODY_PART ->
+                    snap.categories.firstOrNull { it.name == groupName }?.videos
+                BrowseMode.BY_EXERCISE ->
+                    snap.exerciseGroups.firstOrNull { it.name == groupName }?.videos
+            }
         }
 
     val currentVideo: VideoItem?
@@ -56,9 +65,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _uiState = MutableStateFlow(MainUiState())
     val uiState: StateFlow<MainUiState> = _uiState.asStateFlow()
 
-    // Preserved scroll positions across screen transitions
-    private var categoryScrollPosition: Pair<Int, Int> = 0 to 0
-    private val videoListScrollPositions = HashMap<String, Pair<Int, Int>>()
+    // Preserved scroll positions across screen transitions and browse modes
+    private val homeScrollPositions = HashMap<BrowseMode, Pair<Int, Int>>()
+    private val videoListScrollPositions = HashMap<Pair<BrowseMode, String>, Pair<Int, Int>>()
 
     fun getStorageRootDir(): File = repository.getStorageRootDir()
 
@@ -70,17 +79,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun inspectDirectory(dir: File): DirectoryEntry = repository.inspectDirectory(dir)
 
-    fun getCategoryScroll(): Pair<Int, Int> = categoryScrollPosition
+    fun getHomeScroll(mode: BrowseMode): Pair<Int, Int> =
+        homeScrollPositions[mode] ?: (0 to 0)
 
-    fun saveCategoryScroll(index: Int, offset: Int) {
-        categoryScrollPosition = index.coerceAtLeast(0) to offset.coerceAtLeast(0)
+    fun saveHomeScroll(mode: BrowseMode, index: Int, offset: Int) {
+        homeScrollPositions[mode] = index.coerceAtLeast(0) to offset.coerceAtLeast(0)
     }
 
-    fun getVideoListScroll(categoryName: String): Pair<Int, Int> =
-        videoListScrollPositions[categoryName] ?: (0 to 0)
+    fun getVideoListScroll(mode: BrowseMode, groupName: String): Pair<Int, Int> =
+        videoListScrollPositions[mode to groupName] ?: (0 to 0)
 
-    fun saveVideoListScroll(categoryName: String, index: Int, offset: Int) {
-        videoListScrollPositions[categoryName] = index.coerceAtLeast(0) to offset.coerceAtLeast(0)
+    fun saveVideoListScroll(mode: BrowseMode, groupName: String, index: Int, offset: Int) {
+        videoListScrollPositions[mode to groupName] =
+            index.coerceAtLeast(0) to offset.coerceAtLeast(0)
+    }
+
+    fun setBrowseMode(mode: BrowseMode) {
+        _uiState.update { it.copy(browseMode = mode) }
     }
 
     fun clearStatusMessage() {
@@ -121,11 +136,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun updateRootFolder(dir: File) {
         repository.setCustomRootPath(dir.absolutePath)
-        categoryScrollPosition = 0 to 0
+        homeScrollPositions.clear()
         videoListScrollPositions.clear()
         _uiState.update {
             it.copy(
-                screen = AppScreen.Categories,
+                screen = AppScreen.Home,
                 statusMessage = "폴더 설정됨: ${dir.name}"
             )
         }
@@ -174,29 +189,35 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 updatedSnapshot to csvUpdated
             }.onSuccess { (updatedSnapshot, csvUpdated) ->
                 _uiState.update { state ->
-                    val remainingCategory = updatedSnapshot.categories.firstOrNull {
-                        it.name == video.categoryName
+                    fun hasRemainingVideos(mode: BrowseMode, groupName: String): Boolean {
+                        return when (mode) {
+                            BrowseMode.BY_BODY_PART ->
+                                updatedSnapshot.categories.any { it.name == groupName && it.videos.isNotEmpty() }
+                            BrowseMode.BY_EXERCISE ->
+                                updatedSnapshot.exerciseGroups.any { it.name == groupName && it.videos.isNotEmpty() }
+                        }
                     }
+
                     val nextScreen = when (val cur = state.screen) {
                         is AppScreen.Player -> {
                             if (cur.videoPath == video.file.absolutePath) {
-                                if (remainingCategory != null) {
-                                    AppScreen.VideoList(video.categoryName)
+                                if (hasRemainingVideos(cur.mode, cur.groupName)) {
+                                    AppScreen.VideoList(cur.mode, cur.groupName)
                                 } else {
-                                    AppScreen.Categories
+                                    AppScreen.Home
                                 }
                             } else {
                                 cur
                             }
                         }
                         is AppScreen.VideoList -> {
-                            if (cur.categoryName == video.categoryName && remainingCategory == null) {
-                                AppScreen.Categories
+                            if (!hasRemainingVideos(cur.mode, cur.groupName)) {
+                                AppScreen.Home
                             } else {
                                 cur
                             }
                         }
-                        AppScreen.Categories -> AppScreen.Categories
+                        AppScreen.Home -> AppScreen.Home
                     }
                     val msg = if (csvUpdated) {
                         "영상과 CSV 항목이 삭제되었습니다."
@@ -220,26 +241,42 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun openCategory(category: BodyPartCategory) {
-        _uiState.update { it.copy(screen = AppScreen.VideoList(category.name)) }
+        _uiState.update {
+            it.copy(
+                browseMode = BrowseMode.BY_BODY_PART,
+                screen = AppScreen.VideoList(BrowseMode.BY_BODY_PART, category.name)
+            )
+        }
     }
 
-    fun openVideo(video: VideoItem) {
+    fun openExerciseGroup(group: ExerciseGroup) {
         _uiState.update {
-            it.copy(screen = AppScreen.Player(video.categoryName, video.file.absolutePath))
+            it.copy(
+                browseMode = BrowseMode.BY_EXERCISE,
+                screen = AppScreen.VideoList(BrowseMode.BY_EXERCISE, group.name)
+            )
+        }
+    }
+
+    fun openVideo(mode: BrowseMode, groupName: String, video: VideoItem) {
+        _uiState.update {
+            it.copy(screen = AppScreen.Player(mode, groupName, video.file.absolutePath))
         }
     }
 
     fun navigateBack(): Boolean {
         return when (val current = _uiState.value.screen) {
             is AppScreen.Player -> {
-                _uiState.update { it.copy(screen = AppScreen.VideoList(current.categoryName)) }
+                _uiState.update {
+                    it.copy(screen = AppScreen.VideoList(current.mode, current.groupName))
+                }
                 true
             }
             is AppScreen.VideoList -> {
-                _uiState.update { it.copy(screen = AppScreen.Categories) }
+                _uiState.update { it.copy(screen = AppScreen.Home) }
                 true
             }
-            AppScreen.Categories -> false
+            AppScreen.Home -> false
         }
     }
 }
