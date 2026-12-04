@@ -16,7 +16,7 @@ object ExerciseNameNormalizer {
         CanonicalRule(Regex("스트레이트\\s*암\\s*풀다운"), "스트레이트 암 풀다운"),
         CanonicalRule(Regex("랫\\s*풀다운"), "랫 풀다운"),
         CanonicalRule(Regex("페이스\\s*풀"), "페이스 풀"),
-        CanonicalRule(Regex("리어\\s*델트\\s*플라이"), "리어 델트 플라이"),
+        CanonicalRule(Regex("리어\\s*델트\\s*(플라이|레이즈)|리버스\\s*플라이"), "리어 델트 플라이"),
         CanonicalRule(Regex("사이드\\s*레터럴\\s*레이즈"), "사이드 레터럴 레이즈"),
         CanonicalRule(Regex("레터럴\\s*레이즈"), "사이드 레터럴 레이즈"),
         CanonicalRule(Regex("숄더\\s*프레스"), "숄더 프레스"),

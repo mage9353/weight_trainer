@@ -23,6 +23,10 @@ data class VideoItem(
     val categoryName: String,
     val displayName: String,
     val exerciseInfo: ExerciseInfo?,
+    val bodyParts: List<String> = BodyPartClassifier.extractBodyParts(
+        exerciseInfo?.targetMuscles,
+        categoryName
+    ),
     val normalizedExerciseName: String = ExerciseNameNormalizer.normalize(
         exerciseInfo?.exerciseName,
         displayName
@@ -31,7 +35,6 @@ data class VideoItem(
 
 data class BodyPartCategory(
     val name: String,
-    val folder: File,
     val videos: List<VideoItem>
 )
 

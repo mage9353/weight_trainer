@@ -79,6 +79,14 @@ class ExerciseNameNormalizerTest {
             "레그 프레스",
             ExerciseNameNormalizer.normalize("45도 인클라인 레그 프레스 (미니 루프 밴드 어브덕션 변형)")
         )
+        assertEquals(
+            "리어 델트 플라이",
+            ExerciseNameNormalizer.normalize("벤트오버 덤벨 리어 델트 레이즈 / 리버스 플라이 (뉴트럴 그립)")
+        )
+        assertEquals(
+            "와이드 로우",
+            ExerciseNameNormalizer.normalize("시티드 머신 리어 델트 와이드 로우 (오버핸드 와이드 그립)")
+        )
     }
 
     @Test

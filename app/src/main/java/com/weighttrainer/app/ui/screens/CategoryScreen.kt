@@ -540,6 +540,8 @@ private fun categoryVisual(name: String): Pair<ImageVector, Color> = when {
     name.contains("하체") -> Icons.AutoMirrored.Rounded.DirectionsRun to AccentGreen
     name.contains("어깨") -> Icons.Rounded.FitnessCenter to AccentAmber
     name.contains("승모") -> Icons.Rounded.AccessibilityNew to Color(0xFFBA68C8)
+    name.contains("팔") -> Icons.Rounded.FitnessCenter to Color(0xFF42A5F5)
+    name.contains("코어") -> Icons.Rounded.AccessibilityNew to Color(0xFF26A69A)
     else -> Icons.Rounded.Folder to Color(0xFF90A4AE)
 }
 

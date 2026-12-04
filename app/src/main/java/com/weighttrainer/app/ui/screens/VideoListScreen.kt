@@ -262,18 +262,21 @@ private fun VideoRowItem(
                 )
             }
 
-            if (showBodyPartBadge || video.exerciseInfo != null) {
+            val showPartTag = showBodyPartBadge || video.bodyParts.size > 1
+            if (showPartTag || video.exerciseInfo != null) {
                 Spacer(modifier = Modifier.height(6.dp))
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    if (showBodyPartBadge) {
+                    if (showPartTag) {
                         Text(
-                            text = video.categoryName,
+                            text = video.bodyParts.joinToString(" · "),
                             style = MaterialTheme.typography.labelSmall,
                             color = AccentAmber,
-                            fontWeight = FontWeight.SemiBold
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                     if (video.exerciseInfo != null) {

@@ -139,28 +139,21 @@ class VideoRepository(context: Context) {
             ?.sortedWith(compareBy(NaturalOrderComparator) { it.name })
             .orEmpty()
 
-        val categories = mutableListOf<BodyPartCategory>()
+        val allVideos = mutableListOf<VideoItem>()
         for (dir in subDirs) {
             val videoFiles = dir.listFiles()
                 ?.filter { isVideoFile(it) }
                 ?.sortedWith(compareBy(NaturalOrderComparator) { it.name })
                 .orEmpty()
 
-            if (videoFiles.isEmpty()) continue
-
-            val items = videoFiles.map { file ->
-                VideoItem(
+            for (file in videoFiles) {
+                allVideos += VideoItem(
                     file = file,
                     categoryName = dir.name,
                     displayName = file.nameWithoutExtension,
                     exerciseInfo = csvIndex.find(dir.name, file.name)
                 )
             }
-            categories += BodyPartCategory(
-                name = dir.name,
-                folder = dir,
-                videos = items
-            )
         }
 
         val rootVideos = rootDir.listFiles()
@@ -168,33 +161,57 @@ class VideoRepository(context: Context) {
             ?.sortedWith(compareBy(NaturalOrderComparator) { it.name })
             .orEmpty()
 
-        if (rootVideos.isNotEmpty()) {
-            val items = rootVideos.map { file ->
-                VideoItem(
-                    file = file,
-                    categoryName = "기타",
-                    displayName = file.nameWithoutExtension,
-                    exerciseInfo = csvIndex.find("", file.name)
-                )
-            }
-            categories += BodyPartCategory(
-                name = "기타",
-                folder = rootDir,
-                videos = items
+        for (file in rootVideos) {
+            allVideos += VideoItem(
+                file = file,
+                categoryName = "기타",
+                displayName = file.nameWithoutExtension,
+                exerciseInfo = csvIndex.find("", file.name)
             )
         }
 
-        val allVideos = categories.flatMap { it.videos }
+        // Group videos by CSV main target body parts (a video can appear in multiple body parts)
+        val byBodyPartMap = LinkedHashMap<String, MutableList<VideoItem>>()
+        for (video in allVideos) {
+            for (part in video.bodyParts) {
+                byBodyPartMap.getOrPut(part) { mutableListOf() }.add(video)
+            }
+        }
+
+        val categories = byBodyPartMap.entries
+            .sortedWith(
+                compareBy<Map.Entry<String, MutableList<VideoItem>>> {
+                    BodyPartClassifier.sortOrderKey(it.key)
+                }.thenBy(NaturalOrderComparator) { it.key }
+            )
+            .map { (partName, partVideos) ->
+                val sortedVideos = partVideos.sortedWith(
+                    compareBy<VideoItem> { it.categoryName != partName }
+                        .thenBy(NaturalOrderComparator) { it.displayName }
+                )
+                BodyPartCategory(
+                    name = partName,
+                    videos = sortedVideos
+                )
+            }
+
         val exerciseGroups = allVideos
             .groupBy { it.normalizedExerciseName }
             .entries
             .sortedWith(compareBy(NaturalOrderComparator) { it.key })
             .map { (exerciseName, groupVideos) ->
                 val sortedVideos = groupVideos.sortedWith(
-                    compareBy<VideoItem, String>(NaturalOrderComparator) { it.categoryName }
-                        .thenBy(NaturalOrderComparator) { it.displayName }
+                    compareBy<VideoItem, String>(NaturalOrderComparator) {
+                        it.bodyParts.firstOrNull().orEmpty()
+                    }.thenBy(NaturalOrderComparator) { it.displayName }
                 )
-                val bodyParts = sortedVideos.map { it.categoryName }.distinct()
+                val bodyParts = sortedVideos
+                    .flatMap { it.bodyParts }
+                    .distinct()
+                    .sortedWith(
+                        compareBy<String> { BodyPartClassifier.sortOrderKey(it) }
+                            .thenBy(NaturalOrderComparator) { it }
+                    )
                 ExerciseGroup(
                     name = exerciseName,
                     bodyParts = bodyParts,

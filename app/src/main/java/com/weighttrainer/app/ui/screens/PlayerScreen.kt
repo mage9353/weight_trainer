@@ -305,7 +305,7 @@ fun PlayerScreen(
             modifier = containerModifier,
             exoPlayer = exoPlayer,
             title = video.displayName,
-            categoryName = video.categoryName,
+            categoryName = video.bodyParts.joinToString(" · "),
             showControls = showControls,
             isPlaying = isPlaying,
             playbackState = playbackState,
