@@ -52,6 +52,8 @@ class CsvExerciseIndex(private val entries: List<ExerciseInfo>) {
 
 object CsvParser {
 
+    private const val CUSTOM_GROUP_HEADER = "운동분류"
+
     private val DEFAULT_HEADERS = listOf(
         "분류 폴더",
         "파일명",
@@ -71,10 +73,14 @@ object CsvParser {
         val nameIdx: Int,
         val muscleIdx: Int,
         val methodIdx: Int,
-        val postureIdx: Int
+        val postureIdx: Int,
+        val groupIdx: Int
     ) {
         val maxIndex: Int
-            get() = maxOf(folderIdx, fileIdx, origIdx, equipIdx, nameIdx, muscleIdx, methodIdx, postureIdx)
+            get() = maxOf(
+                folderIdx, fileIdx, origIdx, equipIdx, nameIdx,
+                muscleIdx, methodIdx, postureIdx, groupIdx
+            )
     }
 
     fun parseFile(file: File): CsvExerciseIndex {
@@ -97,7 +103,7 @@ object CsvParser {
         for (i in 1 until rows.size) {
             val row = rows[i]
             if (row.all { it.isBlank() }) continue
-            fun cell(idx: Int): String = row.getOrNull(idx)?.trim().orEmpty()
+            fun cell(idx: Int): String = if (idx >= 0) row.getOrNull(idx)?.trim().orEmpty() else ""
             val fileName = cell(cols.fileIdx)
             if (fileName.isEmpty()) continue
 
@@ -109,7 +115,8 @@ object CsvParser {
                 exerciseName = cell(cols.nameIdx),
                 targetMuscles = cell(cols.muscleIdx),
                 method = cell(cols.methodIdx),
-                postureCorrections = cell(cols.postureIdx)
+                postureCorrections = cell(cols.postureIdx),
+                customExerciseGroup = cell(cols.groupIdx)
             )
         }
         return CsvExerciseIndex(entries)
@@ -123,40 +130,85 @@ object CsvParser {
         method: String,
         postureCorrections: String
     ) {
-        val rows = if (csvFile.exists() && csvFile.isFile) {
-            val raw = csvFile.readText(Charsets.UTF_8).removePrefix("\uFEFF")
-            parseRfc4180Rows(raw).map { it.toMutableList() }.toMutableList()
-        } else {
-            mutableListOf()
-        }
+        updateVideoMetadata(
+            csvFile = csvFile,
+            folderName = folderName,
+            oldFileName = fileName,
+            newFileName = fileName,
+            exerciseName = null,
+            customGroupName = null,
+            targetMuscles = targetMuscles,
+            method = method,
+            postureCorrections = postureCorrections
+        )
+    }
 
-        if (rows.isEmpty()) {
-            rows.add(DEFAULT_HEADERS.toMutableList())
+    fun updateVideoMetadata(
+        csvFile: File,
+        folderName: String,
+        oldFileName: String,
+        newFileName: String = oldFileName,
+        exerciseName: String? = null,
+        customGroupName: String? = null,
+        targetMuscles: String? = null,
+        method: String? = null,
+        postureCorrections: String? = null
+    ) {
+        val rows = loadMutableRows(csvFile)
+        val needGroupCol = customGroupName != null
+        val cols = ensureColumns(rows, includeGroupColumn = needGroupCol)
+        val minSize = maxOf(rows[0].size, cols.maxIndex + 1)
+
+        val matchIdx = findMatchingRowIndex(rows, cols, folderName, oldFileName)
+        val row = if (matchIdx > 0) {
+            rows[matchIdx].also { while (it.size < minSize) it.add("") }
         } else {
-            // Strip BOM from first header cell if any
-            if (rows[0].isNotEmpty()) {
-                rows[0][0] = rows[0][0].removePrefix("\uFEFF")
+            MutableList(minSize) { "" }.also { newRow ->
+                newRow[cols.folderIdx] = folderName.trim()
+                rows.add(newRow)
             }
         }
 
-        val cols = resolveColumns(rows[0])
-        val minSize = maxOf(rows[0].size, cols.maxIndex + 1)
-        val matchIdx = findMatchingRowIndex(rows, cols, folderName, fileName)
+        row[cols.fileIdx] = newFileName.trim()
+        exerciseName?.let { row[cols.nameIdx] = it.trim() }
+        targetMuscles?.let { row[cols.muscleIdx] = it.trim() }
+        method?.let { row[cols.methodIdx] = it.trim() }
+        postureCorrections?.let { row[cols.postureIdx] = it.trim() }
+        if (customGroupName != null && cols.groupIdx >= 0) {
+            row[cols.groupIdx] = customGroupName.trim()
+        }
 
-        if (matchIdx > 0) {
-            val row = rows[matchIdx]
-            while (row.size < minSize) row.add("")
-            row[cols.muscleIdx] = targetMuscles.trim()
-            row[cols.methodIdx] = method.trim()
-            row[cols.postureIdx] = postureCorrections.trim()
-        } else {
-            val newRow = MutableList(minSize) { "" }
-            newRow[cols.folderIdx] = folderName.trim()
-            newRow[cols.fileIdx] = fileName.trim()
-            newRow[cols.muscleIdx] = targetMuscles.trim()
-            newRow[cols.methodIdx] = method.trim()
-            newRow[cols.postureIdx] = postureCorrections.trim()
-            rows.add(newRow)
+        writeCsvSafely(csvFile, rows)
+    }
+
+    fun renameExerciseGroup(
+        csvFile: File,
+        targets: List<Pair<String, String>>,
+        newGroupName: String
+    ) {
+        val cleanName = newGroupName.trim()
+        if (cleanName.isEmpty() || targets.isEmpty()) return
+
+        val rows = loadMutableRows(csvFile)
+        val cols = ensureColumns(rows, includeGroupColumn = true)
+        val minSize = maxOf(rows[0].size, cols.maxIndex + 1)
+
+        for ((folderName, fileName) in targets) {
+            val matchIdx = findMatchingRowIndex(rows, cols, folderName, fileName)
+            val row = if (matchIdx > 0) {
+                rows[matchIdx].also { while (it.size < minSize) it.add("") }
+            } else {
+                MutableList(minSize) { "" }.also { newRow ->
+                    newRow[cols.folderIdx] = folderName.trim()
+                    newRow[cols.fileIdx] = fileName.trim()
+                    newRow[cols.nameIdx] = cleanName
+                    rows.add(newRow)
+                }
+            }
+            if (row[cols.nameIdx].isBlank()) {
+                row[cols.nameIdx] = cleanName
+            }
+            row[cols.groupIdx] = cleanName
         }
 
         writeCsvSafely(csvFile, rows)
@@ -180,7 +232,6 @@ object CsvParser {
         val normFile = CsvExerciseIndex.normalizeKey(fileName)
         val normBase = CsvExerciseIndex.normalizeKey(fileName.substringBeforeLast('.'))
 
-        // Remove exact (folder, file) matches first; otherwise fallback to fileName match
         val exactIndices = (1 until rows.size).filter { i ->
             val r = rows[i]
             CsvExerciseIndex.normalizeKey(r.getOrNull(cols.folderIdx).orEmpty()) == normFolder &&
@@ -210,6 +261,40 @@ object CsvParser {
         val keptRows = rows.filterIndexed { index, _ -> index !in removeSet }
         writeCsvSafely(csvFile, keptRows)
         return true
+    }
+
+    private fun loadMutableRows(csvFile: File): MutableList<MutableList<String>> {
+        val rows = if (csvFile.exists() && csvFile.isFile) {
+            val raw = csvFile.readText(Charsets.UTF_8).removePrefix("\uFEFF")
+            parseRfc4180Rows(raw).map { it.toMutableList() }.toMutableList()
+        } else {
+            mutableListOf()
+        }
+
+        if (rows.isEmpty()) {
+            rows.add(DEFAULT_HEADERS.toMutableList())
+        } else if (rows[0].isNotEmpty()) {
+            rows[0][0] = rows[0][0].removePrefix("\uFEFF")
+        }
+        return rows
+    }
+
+    private fun ensureColumns(
+        rows: MutableList<MutableList<String>>,
+        includeGroupColumn: Boolean
+    ): ColumnMap {
+        var cols = resolveColumns(rows[0])
+        if (includeGroupColumn && cols.groupIdx < 0) {
+            rows[0].add(CUSTOM_GROUP_HEADER)
+            val newHeaderSize = rows[0].size
+            for (i in 1 until rows.size) {
+                while (rows[i].size < newHeaderSize) {
+                    rows[i].add("")
+                }
+            }
+            cols = resolveColumns(rows[0])
+        }
+        return cols
     }
 
     private fun findMatchingRowIndex(
@@ -263,7 +348,8 @@ object CsvParser {
             nameIdx = colIndex("운동이름", "운동 이름", fallback = 4),
             muscleIdx = colIndex("운동부위", "운동 부위", fallback = 5),
             methodIdx = colIndex("운동방법", "운동 방법", fallback = 6),
-            postureIdx = colIndex("자세 수정 및 주의할 점", "자세 수정", "주의할 점", fallback = 7)
+            postureIdx = colIndex("자세 수정 및 주의할 점", "자세 수정", "주의할 점", fallback = 7),
+            groupIdx = colIndex(CUSTOM_GROUP_HEADER, "운동 분류", "사용자 운동명", fallback = -1)
         )
     }
 
@@ -300,7 +386,6 @@ object CsvParser {
         tmpFile.writeBytes(bytes)
         val renamed = tmpFile.renameTo(csvFile)
         if (!renamed) {
-            // Android FUSE (/sdcard) may reject renameTo over existing file
             csvFile.writeBytes(bytes)
             tmpFile.delete()
         }

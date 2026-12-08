@@ -119,6 +119,7 @@ private fun WeightTrainerApp(viewModel: MainViewModel) {
                 onInspectDir = viewModel::inspectDirectory,
                 onSelectCategory = viewModel::openCategory,
                 onSelectExerciseGroup = viewModel::openExerciseGroup,
+                onRenameExerciseGroup = viewModel::renameExerciseGroup,
                 onRefresh = viewModel::refreshLibrary,
                 onSelectRootFolder = viewModel::updateRootFolder
             )
@@ -140,6 +141,7 @@ private fun WeightTrainerApp(viewModel: MainViewModel) {
                     onSelectVideo = { video ->
                         viewModel.openVideo(screen.mode, screen.groupName, video)
                     },
+                    onEditVideoNameAndExercise = viewModel::renameVideoAndExercise,
                     onDeleteVideo = viewModel::deleteVideo
                 )
             } else {
@@ -153,8 +155,15 @@ private fun WeightTrainerApp(viewModel: MainViewModel) {
                 PlayerScreen(
                     video = video,
                     onBack = { viewModel.navigateBack() },
-                    onSaveExerciseInfo = { muscles, method, posture ->
-                        viewModel.updateExerciseInfo(video, muscles, method, posture)
+                    onSaveExerciseInfo = { newDisplayName, newExerciseName, muscles, method, posture ->
+                        viewModel.updateExerciseInfo(
+                            video = video,
+                            newDisplayName = newDisplayName,
+                            newExerciseName = newExerciseName,
+                            targetMuscles = muscles,
+                            method = method,
+                            postureCorrections = posture
+                        )
                     },
                     onDeleteVideo = {
                         viewModel.deleteVideo(video)

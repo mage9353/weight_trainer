@@ -144,6 +144,49 @@ class CsvParserTest {
     }
 
     @Test
+    fun renamesExerciseGroupAndVideoMetadataPreservingCustomGroupVerbatim() {
+        val csvFile = File(tempFolder.root, "report_rename.csv")
+        csvFile.writeText(
+            "\uFEFF분류 폴더,파일명,원본 파일명,기구명,운동이름,운동부위,운동방법,자세 수정 및 주의할 점\r\n" +
+                "등,광배근_01.mp4,o1.mp4,머신,시티드 머신 와이드 그립 로우 (오버핸드),메인: 광배근,방법1,자세1\r\n" +
+                "어깨,후면_01.mp4,o2.mp4,머신,시티드 머신 리어 델트 와이드 로우,메인: 후면 삼각근,방법2,자세2",
+            Charsets.UTF_8
+        )
+
+        // Bulk rename group -> custom name containing "와이드" + "로우" must stay verbatim!
+        CsvParser.renameExerciseGroup(
+            csvFile = csvFile,
+            targets = listOf("등" to "광배근_01.mp4", "어깨" to "후면_01.mp4"),
+            newGroupName = "와이드 그립 등 로우"
+        )
+
+        val afterGroupRename = CsvParser.parseFile(csvFile)
+        val g1 = afterGroupRename.find("등", "광배근_01.mp4")!!
+        val g2 = afterGroupRename.find("어깨", "후면_01.mp4")!!
+        assertEquals("와이드 그립 등 로우", g1.customExerciseGroup)
+        assertEquals("와이드 그립 등 로우", g2.customExerciseGroup)
+        assertEquals("시티드 머신 와이드 그립 로우 (오버핸드)", g1.exerciseName)
+
+        // Individual video filename + exercise name update
+        CsvParser.updateVideoMetadata(
+            csvFile = csvFile,
+            folderName = "등",
+            oldFileName = "광배근_01.mp4",
+            newFileName = "등_로우_수정.mp4",
+            exerciseName = "원암 덤벨 로우",
+            customGroupName = "원암 덤벨 로우"
+        )
+
+        val afterVideoEdit = CsvParser.parseFile(csvFile)
+        assertNull(afterVideoEdit.find("등", "광배근_01.mp4"))
+        val edited = afterVideoEdit.find("등", "등_로우_수정.mp4")!!
+        assertEquals("원암 덤벨 로우", edited.exerciseName)
+        assertEquals("원암 덤벨 로우", edited.customExerciseGroup)
+        assertEquals("방법1", edited.method)
+        assertEquals("자세1", edited.postureCorrections)
+    }
+
+    @Test
     fun parsesLocalPtReportIfPresent() {
         val localCsv = File("../PT 영상/sorted_report_20261127_174408.csv")
         if (!localCsv.exists()) return

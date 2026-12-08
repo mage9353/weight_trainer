@@ -229,22 +229,103 @@ class VideoRepository(context: Context) {
         )
     }
 
-    fun updateVideoInfo(
-        video: VideoItem,
-        targetMuscles: String,
-        method: String,
-        postureCorrections: String
-    ) {
+    fun renameExerciseGroup(videos: List<VideoItem>, newGroupName: String) {
+        val cleanName = newGroupName.trim()
+        require(cleanName.isNotEmpty()) { "운동 분류명을 입력해 주세요." }
         val rootDir = getRootDir()
         val csvFile = findCsvFile(rootDir) ?: File(rootDir, PREFERRED_CSV_NAME)
-        CsvParser.updateExerciseInfo(
+        val targets = videos.map { it.categoryName to it.file.name }
+        CsvParser.renameExerciseGroup(
+            csvFile = csvFile,
+            targets = targets,
+            newGroupName = cleanName
+        )
+    }
+
+    fun renameVideoAndExercise(
+        video: VideoItem,
+        newDisplayName: String,
+        newExerciseName: String
+    ): File {
+        return updateVideoAllFields(
+            video = video,
+            newDisplayName = newDisplayName,
+            newExerciseName = newExerciseName,
+            targetMuscles = null,
+            method = null,
+            postureCorrections = null
+        )
+    }
+
+    fun updateVideoAllFields(
+        video: VideoItem,
+        newDisplayName: String,
+        newExerciseName: String?,
+        targetMuscles: String?,
+        method: String?,
+        postureCorrections: String?
+    ): File {
+        val finalFile = renameVideoFileIfNeeded(video, newDisplayName)
+        val cleanExercise = newExerciseName?.trim()
+        val exerciseChanged = !cleanExercise.isNullOrEmpty() &&
+            cleanExercise != video.normalizedExerciseName
+        val rootDir = getRootDir()
+        val csvFile = findCsvFile(rootDir) ?: File(rootDir, PREFERRED_CSV_NAME)
+
+        CsvParser.updateVideoMetadata(
             csvFile = csvFile,
             folderName = video.categoryName,
-            fileName = video.file.name,
+            oldFileName = video.file.name,
+            newFileName = finalFile.name,
+            exerciseName = if (exerciseChanged) cleanExercise else null,
+            customGroupName = if (exerciseChanged) cleanExercise else null,
             targetMuscles = targetMuscles,
             method = method,
             postureCorrections = postureCorrections
         )
+        return finalFile
+    }
+
+    private fun renameVideoFileIfNeeded(video: VideoItem, rawNewDisplayName: String): File {
+        val ext = video.file.extension
+        var base = rawNewDisplayName.trim()
+        if (ext.isNotEmpty() && base.endsWith(".$ext", ignoreCase = true)) {
+            base = base.dropLast(ext.length + 1).trim()
+        }
+        require(base.isNotEmpty()) { "영상 이름을 입력해 주세요." }
+        require(base.none { it in INVALID_FILENAME_CHARS }) {
+            "파일 이름에 사용할 수 없는 문자가 포함되어 있습니다 (/ \\ : * ? \" < > |)"
+        }
+
+        val newFileName = if (ext.isNotEmpty()) "$base.$ext" else base
+        if (newFileName == video.file.name) {
+            return video.file
+        }
+
+        val parentDir = video.file.parentFile
+            ?: throw IllegalStateException("영상 폴더를 찾을 수 없습니다.")
+        val targetFile = File(parentDir, newFileName)
+
+        if (targetFile.exists() && !targetFile.absolutePath.equals(video.file.absolutePath, ignoreCase = true)) {
+            throw IllegalStateException("같은 이름의 영상 파일이 이미 존재합니다: $newFileName")
+        }
+
+        val oldPath = video.file.absolutePath
+        val renamed = video.file.renameTo(targetFile)
+        if (!renamed) {
+            throw IllegalStateException("영상 파일 이름을 변경하지 못했습니다: $newFileName")
+        }
+
+        VideoThumbnailCache.evict(video.file)
+        runCatching {
+            MediaScannerConnection.scanFile(
+                appContext,
+                arrayOf(oldPath, targetFile.absolutePath),
+                null,
+                null
+            )
+        }
+        return targetFile
     }
 
     fun deleteVideoAndCsvRow(video: VideoItem): Boolean {
@@ -286,5 +367,6 @@ class VideoRepository(context: Context) {
         private const val KEY_ROOT_PATH = "custom_root_path"
         const val PREFERRED_CSV_NAME = "sorted_report_20261127_174408.csv"
         private val VIDEO_EXTENSIONS = setOf("mp4", "mkv", "mov", "webm", "3gp", "m4v", "avi")
+        private val INVALID_FILENAME_CHARS = setOf('/', '\\', ':', '*', '?', '"', '<', '>', '|')
     }
 }

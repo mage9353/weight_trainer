@@ -1,8 +1,10 @@
 package com.weighttrainer.app.ui.screens
 
 import android.content.res.Configuration
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -32,6 +34,7 @@ import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.PlayCircleOutline
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -41,6 +44,8 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -60,7 +65,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -82,7 +89,7 @@ import com.weighttrainer.app.ui.theme.TextSecondary
 import com.weighttrainer.app.ui.theme.YouTubeRed
 import java.io.File
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun CategoryScreen(
     snapshot: LibrarySnapshot?,
@@ -98,11 +105,14 @@ fun CategoryScreen(
     onInspectDir: (File) -> DirectoryEntry,
     onSelectCategory: (BodyPartCategory) -> Unit,
     onSelectExerciseGroup: (ExerciseGroup) -> Unit,
+    onRenameExerciseGroup: (ExerciseGroup, String) -> Unit,
     onRefresh: () -> Unit,
     onSelectRootFolder: (File) -> Unit
 ) {
     var showFolderBrowser by remember { mutableStateOf(false) }
+    var editingGroup by remember { mutableStateOf<ExerciseGroup?>(null) }
     val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+    val haptic = LocalHapticFeedback.current
 
     Scaffold(
         containerColor = SurfaceDark,
@@ -174,6 +184,15 @@ fun CategoryScreen(
                 exerciseCount = snapshot?.exerciseGroups?.size ?: 0,
                 onSelectMode = onSelectBrowseMode
             )
+
+            if (browseMode == BrowseMode.BY_EXERCISE && snapshot?.exerciseGroups?.isNotEmpty() == true) {
+                Text(
+                    text = "카드를 길게 눌러 운동이름을 수정할 수 있습니다",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextSecondary.copy(alpha = 0.85f),
+                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 2.dp)
+                )
+            }
 
             when {
                 isLoading && snapshot == null -> {
@@ -261,7 +280,11 @@ fun CategoryScreen(
                                     items(snapshot.exerciseGroups, key = { "ex:${it.name}" }) { group ->
                                         ExerciseGroupCard(
                                             group = group,
-                                            onClick = { onSelectExerciseGroup(group) }
+                                            onClick = { onSelectExerciseGroup(group) },
+                                            onLongClick = {
+                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                editingGroup = group
+                                            }
                                         )
                                     }
                                 }
@@ -284,6 +307,17 @@ fun CategoryScreen(
             onSelectFolder = { selected ->
                 showFolderBrowser = false
                 onSelectRootFolder(selected)
+            }
+        )
+    }
+
+    editingGroup?.let { group ->
+        RenameExerciseGroupDialog(
+            group = group,
+            onDismiss = { editingGroup = null },
+            onSave = { newName ->
+                editingGroup = null
+                onRenameExerciseGroup(group, newName)
             }
         )
     }
@@ -461,10 +495,12 @@ private fun CategoryCard(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ExerciseGroupCard(
     group: ExerciseGroup,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    onLongClick: () -> Unit
 ) {
     val primaryPart = group.bodyParts.firstOrNull().orEmpty()
     val (_, tint) = categoryVisual(primaryPart)
@@ -475,7 +511,10 @@ private fun ExerciseGroupCard(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
-            .clickable(onClick = onClick)
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick
+            )
     ) {
         Column(
             modifier = Modifier
@@ -603,4 +642,69 @@ private fun EmptyStateView(
             Text(text = "다시 확인", color = TextSecondary, fontWeight = FontWeight.Medium)
         }
     }
+}
+
+@Composable
+private fun RenameExerciseGroupDialog(
+    group: ExerciseGroup,
+    onDismiss: () -> Unit,
+    onSave: (String) -> Unit
+) {
+    var text by remember(group.name) { mutableStateOf(group.name) }
+    val canSave = text.trim().isNotEmpty()
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = SurfaceCardElevated,
+        title = {
+            Text(
+                text = "운동 분류명 수정",
+                color = TextPrimary,
+                fontWeight = FontWeight.Bold
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "이 분류에 속한 ${group.videos.size}개 영상의 운동이름을 변경합니다. 기존 다른 분류명과 같게 입력하면 하나로 합쳐집니다.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary,
+                    lineHeight = 19.sp
+                )
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { text = it },
+                    label = { Text("운동이름") },
+                    singleLine = true,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = AccentCyan,
+                        unfocusedBorderColor = Color(0xFF3A3A48),
+                        focusedTextColor = TextPrimary,
+                        unfocusedTextColor = TextPrimary,
+                        focusedLabelColor = AccentCyan,
+                        unfocusedLabelColor = TextSecondary,
+                        cursorColor = YouTubeRed
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(text = "취소", color = TextSecondary)
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = canSave,
+                onClick = { onSave(text.trim()) }
+            ) {
+                Text(
+                    text = "저장",
+                    color = if (canSave) YouTubeRed else TextSecondary,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
+    )
 }

@@ -1,8 +1,9 @@
 package com.weighttrainer.app.ui.screens
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,12 +23,18 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -46,7 +53,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -73,6 +82,7 @@ fun VideoListScreen(
     onSaveScroll: (Int, Int) -> Unit,
     onBack: () -> Unit,
     onSelectVideo: (VideoItem) -> Unit,
+    onEditVideoNameAndExercise: (video: VideoItem, newDisplayName: String, newExerciseName: String) -> Unit,
     onDeleteVideo: (VideoItem) -> Unit
 ) {
     val maxIdx = (videos.size - 1).coerceAtLeast(0)
@@ -81,7 +91,9 @@ fun VideoListScreen(
         initialFirstVisibleItemScrollOffset = initialScroll.second.coerceAtLeast(0)
     )
 
+    var pendingEditVideo by remember { mutableStateOf<VideoItem?>(null) }
     var pendingDeleteVideo by remember { mutableStateOf<VideoItem?>(null) }
+    val haptic = LocalHapticFeedback.current
 
     LaunchedEffect(listState) {
         snapshotFlow {
@@ -124,7 +136,7 @@ fun VideoListScreen(
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = "${videos.size}개 영상",
+                            text = "${videos.size}개 영상 · 길게 눌러 이름/운동명 수정",
                             style = MaterialTheme.typography.labelSmall,
                             color = TextSecondary
                         )
@@ -146,10 +158,26 @@ fun VideoListScreen(
                     video = video,
                     showBodyPartBadge = showBodyPartBadge,
                     onClick = { onSelectVideo(video) },
+                    onLongClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        pendingEditVideo = video
+                    },
+                    onRequestEdit = { pendingEditVideo = video },
                     onRequestDelete = { pendingDeleteVideo = video }
                 )
             }
         }
+    }
+
+    pendingEditVideo?.let { target ->
+        EditVideoNameAndExerciseDialog(
+            video = target,
+            onDismiss = { pendingEditVideo = null },
+            onSave = { newDisplayName, newExerciseName ->
+                pendingEditVideo = null
+                onEditVideoNameAndExercise(target, newDisplayName, newExerciseName)
+            }
+        )
     }
 
     pendingDeleteVideo?.let { target ->
@@ -164,16 +192,20 @@ fun VideoListScreen(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun VideoRowItem(
     video: VideoItem,
     showBodyPartBadge: Boolean,
     onClick: () -> Unit,
+    onLongClick: () -> Unit,
+    onRequestEdit: () -> Unit,
     onRequestDelete: () -> Unit
 ) {
     var thumbMeta by remember(video.file.absolutePath) {
         mutableStateOf<VideoThumbMeta?>(VideoThumbnailCache.getCached(video.file))
     }
+    var menuExpanded by remember { mutableStateOf(false) }
 
     LaunchedEffect(video.file.absolutePath) {
         if (thumbMeta == null) {
@@ -186,8 +218,11 @@ private fun VideoRowItem(
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
             .background(SurfaceCard)
-            .clickable(onClick = onClick)
-            .padding(start = 10.dp, top = 10.dp, bottom = 10.dp, end = 4.dp),
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick
+            )
+            .padding(start = 10.dp, top = 10.dp, bottom = 10.dp, end = 2.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         // YouTube-style thumbnail with duration badge
@@ -249,8 +284,8 @@ private fun VideoRowItem(
             )
 
             val subtitle = video.exerciseInfo?.exerciseName?.takeIf { it.isNotBlank() }
-                ?: video.exerciseInfo?.targetMuscles?.lineSequence()?.firstOrNull()
-            if (!subtitle.isNullOrBlank()) {
+                ?: video.normalizedExerciseName
+            if (subtitle.isNotBlank()) {
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
                     text = subtitle,
@@ -291,14 +326,135 @@ private fun VideoRowItem(
             }
         }
 
-        IconButton(onClick = onRequestDelete) {
-            Icon(
-                imageVector = Icons.Rounded.DeleteOutline,
-                contentDescription = "영상 삭제",
-                tint = TextSecondary
-            )
+        Box {
+            IconButton(onClick = { menuExpanded = true }) {
+                Icon(
+                    imageVector = Icons.Rounded.MoreVert,
+                    contentDescription = "영상 메뉴",
+                    tint = TextSecondary
+                )
+            }
+            DropdownMenu(
+                expanded = menuExpanded,
+                onDismissRequest = { menuExpanded = false },
+                containerColor = SurfaceCardElevated
+            ) {
+                DropdownMenuItem(
+                    text = { Text("이름 / 운동명 수정", color = TextPrimary) },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Rounded.Edit,
+                            contentDescription = null,
+                            tint = AccentCyan
+                        )
+                    },
+                    onClick = {
+                        menuExpanded = false
+                        onRequestEdit()
+                    }
+                )
+                DropdownMenuItem(
+                    text = { Text("영상 삭제", color = YouTubeRed) },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Rounded.DeleteOutline,
+                            contentDescription = null,
+                            tint = YouTubeRed
+                        )
+                    },
+                    onClick = {
+                        menuExpanded = false
+                        onRequestDelete()
+                    }
+                )
+            }
         }
     }
+}
+
+@Composable
+private fun EditVideoNameAndExerciseDialog(
+    video: VideoItem,
+    onDismiss: () -> Unit,
+    onSave: (newDisplayName: String, newExerciseName: String) -> Unit
+) {
+    val ext = video.file.extension
+    var videoNameText by remember(video.file.absolutePath) { mutableStateOf(video.displayName) }
+    var exerciseNameText by remember(video.file.absolutePath, video.normalizedExerciseName) {
+        mutableStateOf(video.normalizedExerciseName)
+    }
+
+    val fieldColors = OutlinedTextFieldDefaults.colors(
+        focusedBorderColor = AccentCyan,
+        unfocusedBorderColor = Color(0xFF3A3A48),
+        focusedTextColor = TextPrimary,
+        unfocusedTextColor = TextPrimary,
+        focusedLabelColor = AccentCyan,
+        unfocusedLabelColor = TextSecondary,
+        cursorColor = YouTubeRed
+    )
+
+    val canSave = videoNameText.trim().isNotEmpty() && exerciseNameText.trim().isNotEmpty()
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = SurfaceCardElevated,
+        title = {
+            Text(
+                text = "영상 이름 / 운동명 수정",
+                color = TextPrimary,
+                fontWeight = FontWeight.Bold
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                OutlinedTextField(
+                    value = videoNameText,
+                    onValueChange = { videoNameText = it },
+                    label = { Text("영상 이름") },
+                    suffix = if (ext.isNotEmpty()) {
+                        { Text(".$ext", color = TextSecondary) }
+                    } else null,
+                    singleLine = true,
+                    colors = fieldColors,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                OutlinedTextField(
+                    value = exerciseNameText,
+                    onValueChange = { exerciseNameText = it },
+                    label = { Text("운동명 (운동별 분류)") },
+                    singleLine = true,
+                    colors = fieldColors,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Text(
+                    text = "실제 영상 파일명과 CSV의 파일명·운동이름·운동별 분류가 함께 업데이트됩니다.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextSecondary,
+                    lineHeight = 17.sp
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(text = "취소", color = TextSecondary)
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = canSave,
+                onClick = { onSave(videoNameText.trim(), exerciseNameText.trim()) }
+            ) {
+                Text(
+                    text = "저장",
+                    color = if (canSave) YouTubeRed else TextSecondary,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
+    )
 }
 
 @Composable

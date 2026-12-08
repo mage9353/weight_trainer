@@ -149,32 +149,132 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun renameExerciseGroup(group: ExerciseGroup, newName: String) {
+        val trimmed = newName.trim()
+        if (trimmed.isEmpty() || trimmed == group.name) return
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                repository.renameExerciseGroup(group.videos, trimmed)
+                repository.loadLibrary()
+            }.onSuccess { updatedSnapshot ->
+                _uiState.update { state ->
+                    state.copy(
+                        snapshot = updatedSnapshot,
+                        statusMessage = "운동 분류명이 '$trimmed'(으)로 변경되었습니다."
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update { state ->
+                    state.copy(
+                        statusMessage = "분류명 수정 실패: ${err.localizedMessage ?: "알 수 없는 오류"}"
+                    )
+                }
+            }
+        }
+    }
+
+    fun renameVideoAndExercise(
+        video: VideoItem,
+        newDisplayName: String,
+        newExerciseName: String
+    ) {
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                repository.renameVideoAndExercise(
+                    video = video,
+                    newDisplayName = newDisplayName,
+                    newExerciseName = newExerciseName
+                )
+                repository.loadLibrary()
+            }.onSuccess { updatedSnapshot ->
+                _uiState.update { state ->
+                    val nextScreen = when (val cur = state.screen) {
+                        is AppScreen.VideoList -> {
+                            val stillExists = when (cur.mode) {
+                                BrowseMode.BY_BODY_PART ->
+                                    updatedSnapshot.categories.any { it.name == cur.groupName && it.videos.isNotEmpty() }
+                                BrowseMode.BY_EXERCISE ->
+                                    updatedSnapshot.exerciseGroups.any { it.name == cur.groupName && it.videos.isNotEmpty() }
+                            }
+                            if (stillExists) cur else AppScreen.Home
+                        }
+                        else -> cur
+                    }
+                    state.copy(
+                        snapshot = updatedSnapshot,
+                        screen = nextScreen,
+                        statusMessage = "영상 이름과 운동명이 저장되었습니다."
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update { state ->
+                    state.copy(
+                        statusMessage = "수정 실패: ${err.localizedMessage ?: "알 수 없는 오류"}"
+                    )
+                }
+            }
+        }
+    }
+
     fun updateExerciseInfo(
         video: VideoItem,
+        newDisplayName: String,
+        newExerciseName: String,
         targetMuscles: String,
         method: String,
         postureCorrections: String
     ) {
         viewModelScope.launch(Dispatchers.IO) {
             runCatching {
-                repository.updateVideoInfo(
+                val finalFile = repository.updateVideoAllFields(
                     video = video,
+                    newDisplayName = newDisplayName,
+                    newExerciseName = newExerciseName,
                     targetMuscles = targetMuscles,
                     method = method,
                     postureCorrections = postureCorrections
                 )
-                repository.loadLibrary()
-            }.onSuccess { updatedSnapshot ->
+                val updatedSnapshot = repository.loadLibrary()
+                finalFile to updatedSnapshot
+            }.onSuccess { (finalFile, updatedSnapshot) ->
                 _uiState.update { state ->
+                    val updatedVideo = updatedSnapshot.categories
+                        .asSequence()
+                        .flatMap { it.videos.asSequence() }
+                        .firstOrNull { it.file.absolutePath == finalFile.absolutePath }
+
+                    val nextScreen = when (val cur = state.screen) {
+                        is AppScreen.Player -> {
+                            if (cur.videoPath == video.file.absolutePath) {
+                                val nextGroup = when (cur.mode) {
+                                    BrowseMode.BY_EXERCISE ->
+                                        updatedVideo?.normalizedExerciseName ?: cur.groupName
+                                    BrowseMode.BY_BODY_PART -> {
+                                        if (updatedVideo?.bodyParts?.contains(cur.groupName) == true) {
+                                            cur.groupName
+                                        } else {
+                                            updatedVideo?.bodyParts?.firstOrNull() ?: cur.groupName
+                                        }
+                                    }
+                                }
+                                AppScreen.Player(cur.mode, nextGroup, finalFile.absolutePath)
+                            } else {
+                                cur
+                            }
+                        }
+                        else -> cur
+                    }
+
                     state.copy(
                         snapshot = updatedSnapshot,
-                        statusMessage = "수정된 내용이 CSV에 저장되었습니다."
+                        screen = nextScreen,
+                        statusMessage = "수정된 내용이 저장되었습니다."
                     )
                 }
             }.onFailure { err ->
                 _uiState.update { state ->
                     state.copy(
-                        statusMessage = "CSV 저장 실패: ${err.localizedMessage ?: "알 수 없는 오류"}"
+                        statusMessage = "저장 실패: ${err.localizedMessage ?: "알 수 없는 오류"}"
                     )
                 }
             }

@@ -15,7 +15,8 @@ data class ExerciseInfo(
     val exerciseName: String = "",
     val targetMuscles: String = "",
     val method: String = "",
-    val postureCorrections: String = ""
+    val postureCorrections: String = "",
+    val customExerciseGroup: String = ""
 )
 
 data class VideoItem(
@@ -27,10 +28,10 @@ data class VideoItem(
         exerciseInfo?.targetMuscles,
         categoryName
     ),
-    val normalizedExerciseName: String = ExerciseNameNormalizer.normalize(
-        exerciseInfo?.exerciseName,
-        displayName
-    )
+    val normalizedExerciseName: String = exerciseInfo?.customExerciseGroup
+        ?.trim()
+        ?.takeIf { it.isNotEmpty() }
+        ?: ExerciseNameNormalizer.normalize(exerciseInfo?.exerciseName, displayName)
 )
 
 data class BodyPartCategory(

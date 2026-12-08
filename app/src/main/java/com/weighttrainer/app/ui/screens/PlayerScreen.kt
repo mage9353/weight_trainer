@@ -124,7 +124,13 @@ import kotlinx.coroutines.delay
 fun PlayerScreen(
     video: VideoItem,
     onBack: () -> Unit,
-    onSaveExerciseInfo: (targetMuscles: String, method: String, postureCorrections: String) -> Unit,
+    onSaveExerciseInfo: (
+        newDisplayName: String,
+        newExerciseName: String,
+        targetMuscles: String,
+        method: String,
+        postureCorrections: String
+    ) -> Unit,
     onDeleteVideo: () -> Unit
 ) {
     val context = LocalContext.current
@@ -412,12 +418,14 @@ fun PlayerScreen(
 
     if (showEditDialog) {
         EditExerciseInfoDialog(
-            videoTitle = video.displayName,
-            initialInfo = video.exerciseInfo,
+            video = video,
             onDismiss = { showEditDialog = false },
-            onSave = { muscles, method, posture ->
+            onSave = { newDisplayName, newExerciseName, muscles, method, posture ->
                 showEditDialog = false
-                onSaveExerciseInfo(muscles, method, posture)
+                if (newDisplayName.trim() != video.displayName) {
+                    exoPlayer.stop()
+                }
+                onSaveExerciseInfo(newDisplayName, newExerciseName, muscles, method, posture)
             }
         )
     }
@@ -1029,14 +1037,30 @@ private fun InfoSectionCard(
 
 @Composable
 private fun EditExerciseInfoDialog(
-    videoTitle: String,
-    initialInfo: ExerciseInfo?,
+    video: VideoItem,
     onDismiss: () -> Unit,
-    onSave: (targetMuscles: String, method: String, postureCorrections: String) -> Unit
+    onSave: (
+        newDisplayName: String,
+        newExerciseName: String,
+        targetMuscles: String,
+        method: String,
+        postureCorrections: String
+    ) -> Unit
 ) {
-    var musclesText by remember(initialInfo) { mutableStateOf(initialInfo?.targetMuscles.orEmpty()) }
-    var methodText by remember(initialInfo) { mutableStateOf(initialInfo?.method.orEmpty()) }
-    var postureText by remember(initialInfo) { mutableStateOf(initialInfo?.postureCorrections.orEmpty()) }
+    val ext = video.file.extension
+    var videoNameText by remember(video.file.absolutePath) { mutableStateOf(video.displayName) }
+    var exerciseNameText by remember(video.file.absolutePath, video.normalizedExerciseName) {
+        mutableStateOf(video.normalizedExerciseName)
+    }
+    var musclesText by remember(video.exerciseInfo) {
+        mutableStateOf(video.exerciseInfo?.targetMuscles.orEmpty())
+    }
+    var methodText by remember(video.exerciseInfo) {
+        mutableStateOf(video.exerciseInfo?.method.orEmpty())
+    }
+    var postureText by remember(video.exerciseInfo) {
+        mutableStateOf(video.exerciseInfo?.postureCorrections.orEmpty())
+    }
 
     val fieldColors = OutlinedTextFieldDefaults.colors(
         focusedBorderColor = AccentCyan,
@@ -1048,6 +1072,8 @@ private fun EditExerciseInfoDialog(
         cursorColor = YouTubeRed
     )
 
+    val canSave = videoNameText.trim().isNotEmpty()
+
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
@@ -1057,7 +1083,7 @@ private fun EditExerciseInfoDialog(
             shape = RoundedCornerShape(20.dp),
             modifier = Modifier
                 .fillMaxWidth(0.94f)
-                .fillMaxHeight(0.86f)
+                .fillMaxHeight(0.88f)
                 .imePadding()
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
@@ -1070,13 +1096,13 @@ private fun EditExerciseInfoDialog(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "운동 정보 수정",
+                            text = "영상 / 운동 정보 수정",
                             style = MaterialTheme.typography.titleMedium,
                             color = TextPrimary,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = videoTitle,
+                            text = video.file.name,
                             style = MaterialTheme.typography.labelSmall,
                             color = TextSecondary,
                             maxLines = 1,
@@ -1099,6 +1125,27 @@ private fun EditExerciseInfoDialog(
                         .padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
+                    OutlinedTextField(
+                        value = videoNameText,
+                        onValueChange = { videoNameText = it },
+                        label = { Text("영상 이름") },
+                        suffix = if (ext.isNotEmpty()) {
+                            { Text(".$ext", color = TextSecondary) }
+                        } else null,
+                        singleLine = true,
+                        colors = fieldColors,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    OutlinedTextField(
+                        value = exerciseNameText,
+                        onValueChange = { exerciseNameText = it },
+                        label = { Text("운동명 (운동별 분류)") },
+                        singleLine = true,
+                        colors = fieldColors,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
                     OutlinedTextField(
                         value = musclesText,
                         onValueChange = { musclesText = it },
@@ -1143,14 +1190,23 @@ private fun EditExerciseInfoDialog(
                     }
                     Spacer(modifier = Modifier.width(8.dp))
                     Button(
-                        onClick = { onSave(musclesText, methodText, postureText) },
+                        enabled = canSave,
+                        onClick = {
+                            onSave(
+                                videoNameText.trim(),
+                                exerciseNameText.trim(),
+                                musclesText,
+                                methodText,
+                                postureText
+                            )
+                        },
                         colors = ButtonDefaults.buttonColors(
                             containerColor = YouTubeRed,
                             contentColor = Color.White
                         ),
                         shape = RoundedCornerShape(10.dp)
                     ) {
-                        Text(text = "CSV에 저장", fontWeight = FontWeight.SemiBold)
+                        Text(text = "저장", fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
